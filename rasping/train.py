@@ -113,7 +113,10 @@ class Trainer:
         wandb_run: Any = None,
         progress: bool = True,
         seed: int = 0,
+        adam_eps: float = 1e-8,
     ):
+        """`adam_eps` is Adam's epsilon (optax's default 1e-8 = the method). A larger one makes
+        steps proportional to small gradients instead of about `lr` each (F51 control)."""
         self.model = model
         # Own stream: `seed` also seeds subsampling and re-initialisation in rasping.repair.
         self._rng = np.random.default_rng([seed, 1])
@@ -134,7 +137,7 @@ class Trainer:
         if self.early_stopper is not None and (X_val is None or Y_val is None):
             raise ValueError("X_val and Y_val are required for early stopping")
 
-        optimiser = optax.chain(optax.clip_by_global_norm(grad_clip_norm), optax.adam(lr))
+        optimiser = optax.chain(optax.clip_by_global_norm(grad_clip_norm), optax.adam(lr, eps=adam_eps))
         self.state = TrainingState(model.params, optimiser.init(model.params), jnp.array(0))
 
         loss_apply = jax.tree_util.Partial(loss_fn.apply, forward=model._forward)

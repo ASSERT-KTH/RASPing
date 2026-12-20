@@ -692,6 +692,48 @@ weights and training numerics (`tests/test_golden.py`).
   paper should report both thresholds, say that the symbolic baselines stop only at 1.0,
   and give per-program and macro results for RaspBugs.
 
+### F50 — A program's compiled layout depended on what was compiled before it — `fixed`
+- **Evidence (audit, Dec 20, 2026):** Tracr names an unnamed expression `<name>_<id>` from a
+  global counter and orders the residual stream by label. Compiling RaspBugs mutant
+  `9f9f689f` (hist) six times in one process: the third compile (label `hist_10` after
+  `hist_6`) had different parameters, same shapes. A saved `model.npy` reloaded into such a
+  compile scores 0.0 instead of 1.0, without any error.
+- **Fix:** `rasping/model.py` starts the counter at 10^9, so every id has the same number of
+  digits and labels sort in creation order, the same for every compile.
+  `tests/test_controls.py` compiles that mutant six times. The golden tests pass unchanged.
+- **Invalidates:** no reported number (each run trains and evaluates one in-process model).
+  Post-hoc reloads of v2 `model.npy` files are unreliable: the residual order of a run is
+  that of its process's compile history. The init pilot's `from:<job_id>` arm loaded
+  another mutant's weights after a first compile, so its layout may not have matched.
+
+### F51 — Training moves a correct compiled program away from correct, whatever the loss scale — `open`
+- **Evidence (audit M3 and follow-up, Dec 20, 2026):** repair training (v2 settings) on the
+  correct `sort` reference: test accuracy 1.000 -> 0.008 after one epoch. The audit blamed the
+  loss scale (Tracr's fixed readout gives logits of about 1 vs 0, so a correct program's
+  cross-entropy is about 1). Multiplying the logits by T = 30 makes its loss 7e-13 and its
+  largest gradient 3e-9, yet accuracy still falls to 0.001: one Adam step at a batch loss of
+  1.7e-9 took it from 1.000 to 0.003. Adam divides each gradient by its running magnitude,
+  so every parameter with a gradient well above `eps` (1e-8) moves by about the learning rate,
+  and the compiled weights are that sensitive. 2 epochs on 10,240 examples, test accuracy:
+
+  | | eps 1e-8 (v2) | 1e-6 | 1e-4 | 1e-2 |
+  |---|---|---|---|---|
+  | sort, T = 1 (v2) | 0.077 | | 0.042 | |
+  | sort, T = 30 | 0.001 | 1.000 | 1.000 | 1.000 |
+  | hist, T = 1 (v2) | 0.996 | | 1.000 | |
+  | hist, T = 30 | 1.000 | 0.980 | 0.952 | 1.000 |
+
+  Only a large T together with a larger eps keeps sort correct.
+- **Consequence:** the v2 compiled start is not a local refinement of the bug: the first
+  epochs move it away from the program even where the program is right. This confounds the
+  comparison of starts (compiled worst everywhere) and the claim that repair keeps the
+  correct parts of a program.
+- **Next:** `experiments/controls` (`config.ControlsDesign`, fixed before any control ran):
+  the calibration arm trains every correct reference program (79 with mutants) at every
+  (T, eps) pair, to find settings under which a correct program stays correct, without
+  tuning on evaluation mutants; `reference_xavier` trains Xavier weights in each reference's
+  architecture (M4). `repair --logit-scale/--adam-eps` default to the v2 values.
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

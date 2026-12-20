@@ -181,3 +181,30 @@ class TrainConfig:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+# --------------------------------------------------------------------------- controls (F51)
+
+
+@dataclass(frozen=True)
+class ControlsDesign:
+    """Controls for audit items M3 and M4 (fixed Dec 20, 2026, before any control ran).
+
+    Each arm trains a *correct reference program* (`reference:<program>`, the programs that
+    have benchmark mutants), so nothing is tuned on evaluation mutants:
+
+    calibration       compiled start, every `logit_scales` x `adam_eps` pair, seed 0, at most
+                      `calibration_epochs` epochs with patience `calibration_patience` (a correct
+                      program collapses in its first epochs, F51). Does it stay correct?
+    reference_xavier  Xavier weights in the reference's architecture, the v2 protocol
+                      (`TrainConfig`), seeds `V2_SEEDS`: the architecture of the correct
+                      program without its weights (M4).
+    """
+
+    logit_scales: tuple = (1.0, 10.0, 30.0, 100.0)
+    adam_eps: tuple = (1e-8, 1e-6, 1e-4, 1e-2)
+    calibration_epochs: int = 100
+    calibration_patience: int = 50
+
+
+CONTROLS = ControlsDesign()

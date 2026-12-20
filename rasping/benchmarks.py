@@ -164,8 +164,21 @@ REPAIR_EXPERIMENT = {"raspbugs": "main_repair", "tracrbench": "tracrbench_repair
                      "interpbench": "interpbench_repair"}
 
 
+#: Prefix of a reference program's pseudo-mutant id, `reference:<program>` (controls, F51).
+REFERENCE = "reference:"
+
+
+def reference_mutant(program: str) -> Mutant:
+    """A correct program as a mutant with no mutation (order 0): its reference source."""
+    p = programs.get(program)
+    return Mutant(f"{REFERENCE}{p.name}", p.name, 0, (), programs.reference_source(p.name), "",
+                  benchmark=p.benchmark)
+
+
 def get_mutant(job_id: str) -> Mutant:
-    """A mutant of either benchmark."""
+    """A mutant of any benchmark, or `reference:<program>` (`reference_mutant`)."""
+    if job_id.startswith(REFERENCE):
+        return reference_mutant(job_id[len(REFERENCE):])
     for b in BENCHMARKS.values():
         if job_id in b:
             return b.get(job_id)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -20,6 +21,12 @@ from tracr.rasp import rasp
 
 from rasping.config import EVAL_BATCH, LARGE_MODEL_PARAMS, MLP_EXACTNESS
 from rasping.metrics import exact_match_accuracy
+
+# Tracr labels an unnamed expression `<name>_<id>` from a global counter, and orders the
+# residual stream by label. Ids that gain a digit (hist_9 -> hist_10) reorder it, so the same
+# program compiled later in a process got a different layout (F50). Ids that all have the
+# same number of digits sort in creation order, which is the same for every compile.
+rasp.RASPExpr._ids = itertools.count(10**9)
 
 #: Init schemes for `Model.set_random_weights` (fan-in/fan-out as in Haiku's VarianceScaling).
 INIT_SCHEMES = ("lecun", "xavier", "kaiming", "unit-normal")

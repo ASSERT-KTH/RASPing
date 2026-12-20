@@ -1,4 +1,4 @@
-"""Gradient-based repair of one benchmark mutant (RaspBugs or TracrBench), end to end.
+"""Gradient-based repair of one benchmark mutant (or a reference program, for controls), end to end.
 
     compile mutant -> (optionally re-initialise weights) -> encode specification
     -> train with early stopping on validation loss -> evaluate on the test split
@@ -31,7 +31,7 @@ import numpy as np
 from rasping import data
 from rasping.benchmarks import get_mutant
 from rasping.config import REPO_ROOT, TrainConfig
-from rasping.losses import LOSSES
+from rasping.losses import scaled_cross_entropy_loss
 from rasping.model import INIT_SCHEMES, SOFTMAX_COLDNESS, Model
 from rasping.train import Trainer
 
@@ -111,6 +111,8 @@ class RunRecord:
     n_val: int
     n_steps_budget: int | None
     config: dict
+    logit_scale: float = 1.0  # the loss's logit multiplier (F51); 1 = the method
+    adam_eps: float = 1e-8  # Adam's epsilon (F51); 1e-8 = the method
     # results
     status: str = "ok"
     test_accuracy: float = float("nan")
@@ -168,12 +170,17 @@ def repair(
     save_weights: bool = True,
     wandb_project: str | None = None,
     progress: bool = True,
+    logit_scale: float = 1.0,
+    adam_eps: float = 1e-8,
 ) -> RunRecord:
     """Repair one mutant and (if `out_dir`) write its run directory.
 
     `seed` sets the batch order (every init), the re-initialisation (non-compiled inits) and
     the `n_train`/`n_val` subsample of the specification. `n_steps` fixes the gradient-step
-    budget by setting the epoch count (spec-size ablation).
+    budget by setting the epoch count (spec-size ablation). `job_id` may be
+    `reference:<program>`, the correct program (controls). `logit_scale` multiplies the logits
+    in the loss (`losses.scaled_cross_entropy_loss`; 1 = the method); `adam_eps` is Adam's
+    epsilon (1e-8 = the method).
     """
     check_init(init)
     mutant = get_mutant(job_id)
@@ -201,6 +208,7 @@ def repair(
     rec = RunRecord(
         job_id=job_id, program=mutant.program, mutation_order=mutant.mutation_order,
         init=init, seed=seed, n_train=len(X), n_val=len(Xv), n_steps_budget=n_steps,
+        logit_scale=logit_scale, adam_eps=adam_eps,
         config={**config.to_dict(), "n_epochs": n_epochs}, initial_test_accuracy=initial_test_acc,
         start_test_accuracy=start_test_acc, start_agreement=start_agreement,
         git_commit=_git_commit(), device=_device(), xla_flags=os.environ.get("XLA_FLAGS", ""),
@@ -214,14 +222,14 @@ def repair(
                                config=asdict(rec))
 
     trainer = Trainer(
-        model, X, Y, LOSSES["cross_entropy_loss"],
+        model, X, Y, scaled_cross_entropy_loss(logit_scale),
         n_epochs=n_epochs, batch_size=config.batch_size, lr=config.learning_rate,
         X_val=Xv, Y_val=Yv, X_test=Xt, Y_test=Yt,
         early_stopping_patience=config.early_stopping_patience,
         early_stopping_min_delta=config.early_stopping_min_delta,
         val_every=config.val_every, grad_clip_norm=config.grad_clip_norm,
         store_trajectory=store_trajectory, trajectory_store_interval=trajectory_store_interval,
-        wandb_run=wandb_run, progress=progress, seed=seed,
+        wandb_run=wandb_run, progress=progress, seed=seed, adam_eps=adam_eps,
     )
     t0 = time.time()
     result = trainer.train()
@@ -261,7 +269,7 @@ def _init_option(ctx, param, value):
 
 
 @click.command()
-@click.option("--job-id", required=True, help="Mutant id (RaspBugs or TracrBench)")
+@click.option("--job-id", required=True, help="Mutant id (any benchmark), or reference:<program>")
 @click.option("--out", "out_dir", required=True, type=click.Path(), help="Run directory to write")
 @click.option("--init", default="compiled", show_default=True, callback=_init_option,
               help=f"One of {', '.join(INITS)}")
@@ -276,11 +284,16 @@ def _init_option(ctx, param, value):
 @click.option("--trajectory-interval", type=int, default=50, show_default=True)
 @click.option("--no-weights", is_flag=True, help="Do not save model.npy")
 @click.option("--wandb-project", default=None, help="Log to Weights & Biases")
+@click.option("--logit-scale", type=float, default=1.0, show_default=True,
+              help="Multiply the logits in the loss (F51 control; 1 = the method)")
+@click.option("--adam-eps", type=float, default=1e-8, show_default=True,
+              help="Adam's epsilon (F51 control; 1e-8 = the method)")
 def main(job_id, out_dir, init, seed, n_train, n_val, n_steps, n_epochs, patience,
-         store_trajectory, trajectory_interval, no_weights, wandb_project):
+         store_trajectory, trajectory_interval, no_weights, wandb_project, logit_scale, adam_eps):
     config = TrainConfig(n_epochs=n_epochs, early_stopping_patience=patience)
     rec = repair(job_id, out_dir, config, init, seed, n_train, n_val, n_steps,
-                 store_trajectory, trajectory_interval, not no_weights, wandb_project)
+                 store_trajectory, trajectory_interval, not no_weights, wandb_project,
+                 logit_scale=logit_scale, adam_eps=adam_eps)
     print(json.dumps({"job_id": rec.job_id, "test_accuracy": rec.test_accuracy,
                       "n_epochs": rec.n_epochs}))
 
