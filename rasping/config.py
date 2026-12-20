@@ -229,9 +229,11 @@ class TuningPilot:
                mutants, the first by sha256(`salt`:program:name); the i-th uses its order 1-2
                tuning mutant if i is even, else its order 3-5 one
     configs    lr in `learning_rates` x (logit scale, Adam eps) in {(1, 1e-8) (v2), `on_level`}:
-               6 configs. `on_level` is provisional: it comes from F51, i.e. from the *test*
-               accuracy of the sort and hist references. The pre-registered value will come
-               from the calibration's validation-only survival instead.
+               6 configs. `on_level` comes from the calibration of the pilot's references
+               (validation only, F51): the design rule (>= 90% of runs stay correct; the
+               smallest eps, then the smallest T) picks T = 100 with the v2 eps. It was
+               (30, 1e-6), from F51's test-split table, until that calibration (Dec 20, 2026,
+               before any pilot run).
     starts     `starts`, seed `seed`, otherwise the v2 protocol (`TrainConfig`)
 
     Its references (plus RaspBugs sort and hist) also run the controls calibration arm
@@ -243,7 +245,7 @@ class TuningPilot:
     n_elementwise: int = 2
     learning_rates: tuple = (3e-5, 1e-4, 3e-4)
     off_level: tuple = (1.0, 1e-8)
-    on_level: tuple = (30.0, 1e-6)
+    on_level: tuple = (100.0, 1e-8)
     starts: tuple = ("compiled", "rescaled", "xavier")
     seed: int = 0
     calibration_extra: tuple = ("hist", "sort")

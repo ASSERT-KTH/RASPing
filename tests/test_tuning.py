@@ -151,7 +151,7 @@ def test_collect_keys_curves_by_training_settings(tmp_path):
 def test_summaries():
     runs = pd.DataFrame({
         "init": ["compiled"] * 2 + ["xavier"], "cfg_learning_rate": [1e-4, 1e-4, 3e-5],
-        "logit_scale": [1.0, 1.0, 30.0], "adam_eps": [1e-8, 1e-8, 1e-6],
+        "logit_scale": [1.0, 1.0, TUNING_PILOT.on_level[0]], "adam_eps": [1e-8, 1e-8, TUNING_PILOT.on_level[1]],
         "returned_val_acc": [1.0, 0.98, 1.0], "test_accuracy": [1.0, 0.995, 0.9],
         "n_epochs": [10_000, 50, 20], "cfg_n_epochs": [10_000] * 3, "stopped_early": [False, True, True],
         "wall_time_s": [3600.0, 1800.0, 360.0]})

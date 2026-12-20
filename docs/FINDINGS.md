@@ -732,6 +732,23 @@ weights and training numerics (`tests/test_golden.py`).
   epochs move it away from the program even where the program is right. This confounds the
   comparison of starts (compiled worst everywhere) and the claim that repair keeps the
   correct parts of a program.
+- **Calibration (Dec 20, 2026; array 18787393, 480 runs):** the references of the tuning
+  pilot's 8 TracrBench programs plus sort and hist, compiled start, 3 seeds, 100 epochs
+  without early stopping. Runs (of 30) whose validation accuracy stays >= 0.99 at every
+  check and at the end:
+
+  | T \ eps | 1e-8 (v2) | 1e-6 | 1e-4 | 1e-2 |
+  |---|---|---|---|---|
+  | 1 (v2) | 11 | 13 | 14 | 11 |
+  | 10 | 17 | 19 | 18 | 18 |
+  | 30 | 19 | 26 | 25 | 29 |
+  | 100 | 30 | 30 | 30 | 30 |
+
+  Under the v2 settings, 19 of 30 runs of correct programs break (M3 holds beyond sort).
+  The logit scale is what matters: at T = 100 every run stays correct at every eps,
+  Adam's default included. At T = 30, eps 1e-6 (the provisional pilot setting) compute_median
+  breaks with all 3 seeds. The tuning pilot's scaled configs use T = 100, eps 1e-8
+  (`TuningPilot.on_level`, the design rule's pick).
 - **Next:** `experiments/controls` (`config.ControlsDesign`, fixed before any control ran):
   the calibration arm trains correct reference programs at every (T, eps) pair over three
   seeds for a fixed 100 epochs, to find settings under which a correct program stays correct, without
