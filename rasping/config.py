@@ -193,9 +193,12 @@ class ControlsDesign:
     Each arm trains a *correct reference program* (`reference:<program>`, the programs that
     have benchmark mutants), so nothing is tuned on evaluation mutants:
 
-    calibration       compiled start, every `logit_scales` x `adam_eps` pair, seed 0, at most
-                      `calibration_epochs` epochs with patience `calibration_patience` (a correct
-                      program collapses in its first epochs, F51). Does it stay correct?
+    calibration       compiled start, every `logit_scales` x `adam_eps` pair, seeds
+                      `calibration_seeds`, exactly `calibration_epochs` epochs (no early
+                      stopping; a correct program collapses in its first epochs, F51). Does it
+                      stay correct at every validation check? Whether it collapses depends on
+                      the seed (batch order), so each pair is a fraction of runs (amended
+                      Dec 20, 2026, before any calibration run: was seed 0, patience 50).
     reference_xavier  Xavier weights in the reference's architecture, the v2 protocol
                       (`TrainConfig`), seeds `V2_SEEDS`: the architecture of the correct
                       program without its weights (M4).
@@ -204,7 +207,46 @@ class ControlsDesign:
     logit_scales: tuple = (1.0, 10.0, 30.0, 100.0)
     adam_eps: tuple = (1e-8, 1e-6, 1e-4, 1e-2)
     calibration_epochs: int = 100
-    calibration_patience: int = 50
+    calibration_seeds: tuple = (0, 1, 2)
 
 
 CONTROLS = ControlsDesign()
+
+
+# --------------------------------------------------------------------------- tuning (pilot)
+
+
+@dataclass(frozen=True)
+class TuningPilot:
+    """Pilot of the hyperparameter-tuning protocol (Dec 20, 2026; F51, audit M3/M4).
+
+    The full protocol tunes each start (compiled, rescaled, xavier) with the same grid on
+    TracrBench *tuning mutants* only: per program, the mutant of order 1-2 and the mutant of
+    order 3-5 with the smallest sha256(`salt`:job_id). They are never evaluation mutants. This
+    pilot, run before the protocol is pre-registered, checks what happens on a few of them:
+
+    programs   `n_attention` attention and `n_elementwise` elementwise TracrBench programs with
+               mutants, the first by sha256(`salt`:program:name); the i-th uses its order 1-2
+               tuning mutant if i is even, else its order 3-5 one
+    configs    lr in `learning_rates` x (logit scale, Adam eps) in {(1, 1e-8) (v2), `on_level`}:
+               6 configs. `on_level` is provisional: it comes from F51, i.e. from the *test*
+               accuracy of the sort and hist references. The pre-registered value will come
+               from the calibration's validation-only survival instead.
+    starts     `starts`, seed `seed`, otherwise the v2 protocol (`TrainConfig`)
+
+    Its references (plus RaspBugs sort and hist) also run the controls calibration arm
+    (`ControlsDesign`), which tests `on_level` against the other (T, eps) pairs.
+    """
+
+    salt: str = "tuning-v2"
+    n_attention: int = 6
+    n_elementwise: int = 2
+    learning_rates: tuple = (3e-5, 1e-4, 3e-4)
+    off_level: tuple = (1.0, 1e-8)
+    on_level: tuple = (30.0, 1e-6)
+    starts: tuple = ("compiled", "rescaled", "xavier")
+    seed: int = 0
+    calibration_extra: tuple = ("hist", "sort")
+
+
+TUNING_PILOT = TuningPilot()

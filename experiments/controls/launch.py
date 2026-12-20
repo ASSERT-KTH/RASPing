@@ -24,12 +24,11 @@ def programs_with_mutants() -> list[str]:
 
 def runs(arm: str) -> list[tuple[str, list[str]]]:
     """(run directory name, extra repair arguments) of every run of `arm`, per program."""
-    if arm == "calibration":
-        return [(f"compiled_T{t:g}_eps{e:g}_seed_0",
-                 ["--init", "compiled", "--seed", "0", "--logit-scale", f"{t:g}", "--adam-eps", f"{e:g}",
-                  "--n-epochs", str(CONTROLS.calibration_epochs),
-                  "--patience", str(CONTROLS.calibration_patience)])
-                for t in CONTROLS.logit_scales for e in CONTROLS.adam_eps]
+    if arm == "calibration":  # --patience 0: no early stopping, every run trains all its epochs
+        return [(f"compiled_T{t:g}_eps{e:g}_seed_{s}",
+                 ["--init", "compiled", "--seed", str(s), "--logit-scale", f"{t:g}", "--adam-eps", f"{e:g}",
+                  "--n-epochs", str(CONTROLS.calibration_epochs), "--patience", "0"])
+                for t in CONTROLS.logit_scales for e in CONTROLS.adam_eps for s in CONTROLS.calibration_seeds]
     if arm == "reference_xavier":
         return [(f"xavier_seed_{s}", ["--init", "xavier", "--seed", str(s)]) for s in V2_SEEDS]
     raise ValueError(arm)
@@ -45,8 +44,9 @@ def main(arms, only, timeout_hours, **cli):
     commands = []
     for arm in arms:
         n = 0
-        for program in names:
-            for name, args in runs(arm):
+        # Settings outer, programs inner: a packed job's queue mixes programs (memory, run length).
+        for name, args in runs(arm):
+            for program in names:
                 out = RUNS_DIR / "controls" / arm / program / name
                 n += 1
                 if not (out / "run.json").exists():

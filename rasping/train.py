@@ -71,7 +71,7 @@ class TrainResult:
     # validation loss so far), at the same epochs as val_accs; only if X_test is given
     selected_test_accs: list = field(default_factory=list)
     stopped_early: bool = False
-    diverged: bool = False  # training loss became non-finite; params are the last finite ones
+    diverged: bool = False  # training loss became non-finite; params are the best-validation ones (F52), else the last finite ones
     best_step: Optional[int] = None
     final_step: int = 0
     trajectory: list = field(default_factory=list)  # (step, params, val_loss) if requested
@@ -114,9 +114,14 @@ class Trainer:
         progress: bool = True,
         seed: int = 0,
         adam_eps: float = 1e-8,
+        val_loss_fn: Any = None,
     ):
         """`adam_eps` is Adam's epsilon (optax's default 1e-8 = the method). A larger one makes
-        steps proportional to small gradients instead of about `lr` each (F51 control)."""
+        steps proportional to small gradients instead of about `lr` each (F51 control).
+        `val_loss_fn` is the validation loss that early stopping and parameter selection
+        monitor (default: `loss_fn`). Runs trained on a scaled loss monitor the unscaled one,
+        so the stopping rule (an absolute `early_stopping_min_delta`) is the same in every
+        configuration (F55)."""
         self.model = model
         # Own stream: `seed` also seeds subsampling and re-initialisation in rasping.repair.
         self._rng = np.random.default_rng([seed, 1])
@@ -151,13 +156,15 @@ class Trainer:
 
         self._update = jax.jit(update)
         self._loss = jax.jit(loss_apply)
+        self._val_loss_apply = self._loss if val_loss_fn is None or val_loss_fn is loss_fn else \
+            jax.jit(jax.tree_util.Partial(val_loss_fn.apply, forward=model._forward))
 
     def _val_loss(self, params):
         X, Y, pad, n = self.X_val, self.Y_val, self.model.pad_token, self.model.eval_batch
         if n is None or len(X) <= n:
-            return self._loss(params, X, Y, pad)
+            return self._val_loss_apply(params, X, Y, pad)
         # large models: the mean over sequences, accumulated in batches
-        return sum(self._loss(params, X[i:i + n], Y[i:i + n], pad) * len(X[i:i + n])
+        return sum(self._val_loss_apply(params, X[i:i + n], Y[i:i + n], pad) * len(X[i:i + n])
                    for i in range(0, len(X), n)) / len(X)
 
     def train(self) -> TrainResult:
@@ -223,6 +230,15 @@ class Trainer:
                         res.trajectory = [t for t in res.trajectory if t[0] <= res.best_step]
                 break
 
+        es = self.early_stopper
+        if not res.stopped_early and es is not None and es.best_params is not None:
+            # F52 (audit S2): a run that reaches the epoch cap (or diverges) returns its
+            # best-validation parameters too, as an early-stopped run does (it used to return
+            # its last ones).
+            res.best_step = es.best_step
+            self.state = self.state._replace(params=es.best_params)
+            if self.store_trajectory and res.best_step is not None:
+                res.trajectory = [t for t in res.trajectory if t[0] <= res.best_step]
         res.final_step = int(self.state.step)
         if self.store_trajectory and (not res.trajectory or res.trajectory[-1][0] != res.final_step):
             params = jax.device_get(self.state.params)

@@ -31,9 +31,22 @@ def test_reference_mutant_is_the_correct_program():
 def test_compiled_layout_does_not_depend_on_earlier_compiles():
     """F50: the same mutant compiled repeatedly in one process gets the same parameters (the
     audit's example: its third compile used to differ, once a label id gained a digit)."""
+    import itertools
+
+    from tracr.rasp import rasp
+
     m = next(x for x in RASPBUGS.mutants() if x.job_id.startswith("9f9f689f"))
     first = _flat(m.compile())
     assert all(np.array_equal(first, _flat(m.compile())) for _ in range(5))
+    # The fix itself: label ids start at 10**9, so they keep one digit count whatever ran
+    # before (this fails without it however the test is ordered).
+    assert next(rasp.RASPExpr._ids) >= 10**9
+    saved = rasp.RASPExpr._ids
+    try:  # jump far along the counter, still in the fix's 10-digit range: same layout
+        rasp.RASPExpr._ids = itertools.count(next(saved) + 7 * 10**8)
+        assert np.array_equal(first, _flat(m.compile()))
+    finally:
+        rasp.RASPExpr._ids = saved
 
 
 def test_logit_scale():
@@ -58,5 +71,7 @@ def test_launcher_design():
     spec.loader.exec_module(mod)
     assert len(mod.programs_with_mutants()) == 79  # RaspBugs 4, TracrBench 58, InterpBench 17
     cal = mod.runs("calibration")
-    assert len(cal) == len(CONTROLS.logit_scales) * len(CONTROLS.adam_eps) == 16
-    assert len({name for name, _ in cal}) == 16 and len(mod.runs("reference_xavier")) == 3
+    n = len(CONTROLS.logit_scales) * len(CONTROLS.adam_eps) * len(CONTROLS.calibration_seeds)
+    assert len(cal) == n == 48 and len({name for name, _ in cal}) == n
+    assert all(args[args.index("--patience") + 1] == "0" for _, args in cal)  # fixed epochs
+    assert len(mod.runs("reference_xavier")) == 3

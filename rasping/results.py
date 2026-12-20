@@ -45,6 +45,9 @@ def collect(run_root: str | Path, out_dir: str | Path, with_curves: bool = True)
             row["final_val_acc"] = float(c["val_accs"][-1]) if row["n_val_evals"] else np.nan
             if with_curves:
                 key = {k: rec[k] for k in RUN_KEYS}
+                if "logit_scale" in rec:  # runs that vary training settings (controls, tuning)
+                    key.update(logit_scale=rec["logit_scale"], adam_eps=rec["adam_eps"],
+                               learning_rate=cfg.get("learning_rate"))
                 for e in range(len(c["train_losses"])):
                     curves.append({**key, "epoch": e,
                                    "train_loss": float(c["train_losses"][e]),
@@ -97,7 +100,7 @@ def mutant_table(version: str | None = None) -> pd.DataFrame:
 
 
 #: Experiments whose runs are written by `rasping.repair` (collected with `collect`).
-REPAIR_EXPERIMENTS = ("main_repair", "tracrbench_repair", "interpbench_repair", "controls",
+REPAIR_EXPERIMENTS = ("main_repair", "tracrbench_repair", "interpbench_repair", "controls", "tuning",
                       "spec_size", "init_control", "init_pilot", "trajectories")
 
 

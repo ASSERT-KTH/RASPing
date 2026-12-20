@@ -31,7 +31,7 @@ import numpy as np
 from rasping import data
 from rasping.benchmarks import get_mutant
 from rasping.config import REPO_ROOT, TrainConfig
-from rasping.losses import scaled_cross_entropy_loss
+from rasping.losses import cross_entropy_loss, scaled_cross_entropy_loss
 from rasping.model import INIT_SCHEMES, SOFTMAX_COLDNESS, Model
 from rasping.train import Trainer
 
@@ -126,6 +126,10 @@ class RunRecord:
     best_step: int | None = None
     final_step: int = 0
     best_val_acc: float = float("nan")
+    # Validation accuracy and wrong examples of the parameters the run returns (the ones
+    # `test_accuracy` scores); tuning selects on these, never on test (F53).
+    returned_val_acc: float = float("nan")
+    returned_val_errors: int = -1
     wall_time_s: float = float("nan")
     epoch_end_times_s: list = field(default_factory=list)
     # provenance
@@ -142,9 +146,13 @@ def _device() -> str:
 
 
 def _git_commit() -> str:
+    """HEAD, with "-dirty" appended if tracked files have uncommitted changes."""
     try:
-        return subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-                              capture_output=True, text=True, check=True).stdout.strip()
+        git = ["git", "-C", str(REPO_ROOT)]
+        head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run([*git, "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        return head + ("-dirty" if dirty else "")
     except Exception:
         return ""
 
@@ -180,7 +188,8 @@ def repair(
     budget by setting the epoch count (spec-size ablation). `job_id` may be
     `reference:<program>`, the correct program (controls). `logit_scale` multiplies the logits
     in the loss (`losses.scaled_cross_entropy_loss`; 1 = the method); `adam_eps` is Adam's
-    epsilon (1e-8 = the method).
+    epsilon (1e-8 = the method). Early stopping and the returned parameters always follow
+    the unscaled validation cross-entropy (F55).
     """
     check_init(init)
     mutant = get_mutant(job_id)
@@ -230,12 +239,15 @@ def repair(
         val_every=config.val_every, grad_clip_norm=config.grad_clip_norm,
         store_trajectory=store_trajectory, trajectory_store_interval=trajectory_store_interval,
         wandb_run=wandb_run, progress=progress, seed=seed, adam_eps=adam_eps,
+        val_loss_fn=cross_entropy_loss,  # early stopping monitors the unscaled loss (F55)
     )
     t0 = time.time()
     result = trainer.train()
     rec.wall_time_s = time.time() - t0
 
     rec.test_accuracy = float(model.accuracy(Xt, Yt))
+    rec.returned_val_acc = float(model.accuracy(Xv, Yv))
+    rec.returned_val_errors = int(round((1 - rec.returned_val_acc) * len(Xv)))
     rec.test_samples = int(len(Xt))
     rec.n_epochs = len(result.train_losses)
     rec.stopped_early = result.stopped_early
@@ -279,6 +291,7 @@ def _init_option(ctx, param, value):
 @click.option("--n-val", type=int, default=None, help="Subsample the validation split")
 @click.option("--n-steps", type=int, default=None, help="Fixed gradient-step budget")
 @click.option("--n-epochs", type=int, default=TrainConfig.n_epochs, show_default=True)
+@click.option("--learning-rate", type=float, default=TrainConfig.learning_rate, show_default=True)
 @click.option("--patience", type=int, default=TrainConfig.early_stopping_patience, show_default=True)
 @click.option("--store-trajectory", is_flag=True)
 @click.option("--trajectory-interval", type=int, default=50, show_default=True)
@@ -288,9 +301,9 @@ def _init_option(ctx, param, value):
               help="Multiply the logits in the loss (F51 control; 1 = the method)")
 @click.option("--adam-eps", type=float, default=1e-8, show_default=True,
               help="Adam's epsilon (F51 control; 1e-8 = the method)")
-def main(job_id, out_dir, init, seed, n_train, n_val, n_steps, n_epochs, patience,
+def main(job_id, out_dir, init, seed, n_train, n_val, n_steps, n_epochs, learning_rate, patience,
          store_trajectory, trajectory_interval, no_weights, wandb_project, logit_scale, adam_eps):
-    config = TrainConfig(n_epochs=n_epochs, early_stopping_patience=patience)
+    config = TrainConfig(n_epochs=n_epochs, early_stopping_patience=patience, learning_rate=learning_rate)
     rec = repair(job_id, out_dir, config, init, seed, n_train, n_val, n_steps,
                  store_trajectory, trajectory_interval, not no_weights, wandb_project,
                  logit_scale=logit_scale, adam_eps=adam_eps)

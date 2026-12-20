@@ -55,7 +55,9 @@ RUN_SCRIPT = "experiments/symbolic_baselines/run.py"
 @click.option("--mem-gb", type=int, default=32, show_default=True, help="SLURM memory per job (F37)")
 @cluster.add_cli_options
 def main(method, benchmark, budget, n_per_program, sample_seed, timeout_hours, partition, mem_gb,
-         dry_run, local, no_container, limit):
+         dry_run, local, no_container, limit, pack):
+    if pack is not None:
+        raise click.UsageError("--pack is for GPU jobs; symbolic baselines run on CPUs")
     bench = BENCHMARKS[benchmark]
     out = run_dir(method, budget, benchmark=benchmark)
     python = sys.executable if no_container else "python"

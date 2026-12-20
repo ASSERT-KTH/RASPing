@@ -17,6 +17,10 @@ LAUNCHERS = [
     "experiments/trajectories/launch.py",
     "experiments/symbolic_baselines/launch.py --method gp",
     "experiments/symbolic_baselines/launch.py --method bfs",
+    "experiments/controls/launch.py",
+    "experiments/controls/launch.py --arm calibration --program sort --pack 4",
+    "experiments/tuning/launch.py",
+    "experiments/tuning/launch.py --pack 8",
 ]
 
 

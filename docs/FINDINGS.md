@@ -723,16 +723,84 @@ weights and training numerics (`tests/test_golden.py`).
   | hist, T = 1 (v2) | 0.996 | | 1.000 | |
   | hist, T = 30 | 1.000 | 0.980 | 0.952 | 1.000 |
 
-  Only a large T together with a larger eps keeps sort correct.
+  These cells are single runs (probably seed 42, the CLI default). Collapse depends on the batch
+  order: at T = 30, eps 1e-8, sort stays at 1.000 with seeds 0 and 1 and falls to 0.003 with
+  seed 42 (stage-0 review, CPU), and the hist row is not monotonic in eps. So the table
+  shows that a larger eps makes collapse less likely, not that it is needed; the
+  calibration measures survival rates over seeds.
 - **Consequence:** the v2 compiled start is not a local refinement of the bug: the first
   epochs move it away from the program even where the program is right. This confounds the
   comparison of starts (compiled worst everywhere) and the claim that repair keeps the
   correct parts of a program.
 - **Next:** `experiments/controls` (`config.ControlsDesign`, fixed before any control ran):
-  the calibration arm trains every correct reference program (79 with mutants) at every
-  (T, eps) pair, to find settings under which a correct program stays correct, without
+  the calibration arm trains correct reference programs at every (T, eps) pair over three
+  seeds for a fixed 100 epochs, to find settings under which a correct program stays correct, without
   tuning on evaluation mutants; `reference_xavier` trains Xavier weights in each reference's
   architecture (M4). `repair --logit-scale/--adam-eps` default to the v2 values.
+
+### F52 — Runs that reached the epoch cap returned their last parameters, not their best — `fixed`
+- **Evidence (audit S2, Dec 20, 2026):** `Trainer.train` restored the best-validation
+  parameters only after an early stop. A run that used all its epochs returned its last
+  parameters and no `best_step`, although the docstrings say every run returns its best ones.
+  In v2: 182 RaspBugs runs (131 compiled, 51 rescaled) and 27 TracrBench runs (all compiled)
+  hit the 10,000-epoch cap; their reported test accuracy differs from that of their selected
+  parameters by -0.015 / -0.012 on average, and one run flips at 99% (`e22b7479` compiled
+  seed 0: 0.9782 reported, 0.9912 selected).
+- **Fix:** at the cap the trainer restores the best-validation parameters and reports their
+  step, as after an early stop. `tests/test_tuning.py` checks it. The golden tests pass
+  unchanged.
+- **Invalidates:** the test accuracy of those 209 capped v2 runs is that of their last
+  parameters, which slightly disadvantages compiled and rescaled (the only starts that hit
+  the cap). The v2 tables stay as recorded; the tuning protocol reruns capped runs it reuses.
+
+### F53 — No record of how the returned parameters do on validation — `fixed`
+- **Evidence:** runs recorded the test accuracy of their returned parameters, but their
+  validation accuracy only at 10-epoch checks of the unrestored parameters
+  (`final_val_acc` in collected tables is the last such check, not the returned weights).
+  Tuning must select on validation only, so it needs the returned parameters' validation
+  accuracy.
+- **Fix:** `run.json` records `returned_val_acc` and `returned_val_errors`. Collected
+  curves of runs that vary training settings are keyed by `logit_scale`, `adam_eps` and
+  `learning_rate` too, so such runs of the same mutant don't collide.
+- **Invalidates:** nothing.
+
+### F54 — While the MIG node is down, small runs are packed several per A100, under MPS — `workaround`
+- **Evidence:** node094, the only MIG node (`1g.10gb`), has been `inval` since about Dec 18,
+  2026 ("gres/gpu count reported lower than configured (0 < 56)"). Berzelius may terminate a
+  job whose average GPU power stays under 100 W after its first hour (MIG jobs are exempt).
+  Benchmarks on an A100 80 GB, Xavier repairs, steady-state seconds per epoch per run (from
+  `epoch_end_times_s`):
+
+  | | MIG slice (v2) | A100, 1 run | A100, 8 runs | A100, 8 runs + MPS |
+  |---|---|---|---|---|
+  | increment_odd_indices `6fd4df98` | 0.76 | 0.36 (86 W) | 2.53 (117 W) | 0.70 (145 W) |
+  | compute_median `c06d9197` | 5.49 | 0.61 (94 W) | | 1.98 (174 W) |
+
+  (jobs 18785772, 18786581; power is the phase mean). Without MPS the GPU time-slices
+  between processes: 8 runs give 1.15x the throughput of one. With MPS they give 4.2x
+  (small model) and 2.5x (compute_median); per GPU that is 1.25x and 3.2x a full MIG node
+  (7 slices). One run alone stays under 100 W. 8 compute_median runs peak at 37 GB.
+- **Workaround:** `cluster.submit(pack=K)` (`--pack K` on the GPU launchers; refused by the
+  CPU-only symbolic baselines) runs a queue of `2K` commands K at a time on one full A100,
+  under a per-job MPS daemon, without JAX memory preallocation. It skips commands whose
+  `run.json` exists, keeps each command's log in `submitit_logs/packed/`, and logs GPU
+  power every 30 s to `submitit_logs/power/<job>.csv`. Launchers interleave programs so a
+  queue mixes memory sizes and run lengths. Packing does not change what a run computes;
+  runs are not bit-reproducible on GPU anyway (F39).
+- **Invalidates:** nothing.
+
+### F55 — Early stopping on a scaled loss with an absolute threshold never saw an improvement — `fixed`
+- **Evidence (stage-0 review, Dec 20, 2026, before any calibration or tuning run):** early
+  stopping needs the validation loss to fall by `early_stopping_min_delta` = 1e-4 (absolute).
+  With `--logit-scale` T >= 10 a correct program's scaled loss is about 1e-12, so no check
+  counted as an improvement: `reference:hist`, T = 30, eps 1e-6, stopped at epoch 51 with the
+  parameters of epoch 1 while its validation loss fell at every epoch. Runs at different T
+  would have stopped, and chosen their returned parameters, by different rules.
+- **Fix:** `repair` trains on the scaled loss but early stopping and parameter selection
+  monitor the unscaled validation cross-entropy (`Trainer(val_loss_fn=...)`), so the rule
+  is the same in every configuration; at T = 1 nothing changes. `val_losses` in
+  `curves.npz` are unscaled. The calibration arm uses no early stopping (fixed 100 epochs).
+- **Invalidates:** nothing (no scaled run had been made).
 
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
