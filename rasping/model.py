@@ -18,7 +18,7 @@ from tracr.compiler import compiling
 from tracr.compiler import expr_to_craft_graph as _e2c
 from tracr.rasp import rasp
 
-from rasping.config import MLP_EXACTNESS
+from rasping.config import EVAL_BATCH, LARGE_MODEL_PARAMS, MLP_EXACTNESS
 from rasping.metrics import exact_match_accuracy
 
 #: Init schemes for `Model.set_random_weights` (fan-in/fan-out as in Haiku's VarianceScaling).
@@ -53,25 +53,31 @@ class Model:
         vocab:     input vocabulary (set)
         max_len:   maximum input length (BOS excluded)
         name:      program name
+        causal:    compiled with causal attention (each position sees only its prefix)
         assembled: Tracr's `AssembledTransformerModel` (holds `params` and encoders)
     """
 
     def __init__(self, sop: rasp.SOp, vocab: Iterable, max_len: int, name: str,
-                 mlp_exactness: float = MLP_EXACTNESS, softmax_coldness: float = SOFTMAX_COLDNESS):
+                 mlp_exactness: float = MLP_EXACTNESS, softmax_coldness: float = SOFTMAX_COLDNESS,
+                 causal: bool = False):
         """Compile `sop`. Lower `mlp_exactness`/`softmax_coldness` give softer weights that
-        approximate the program less exactly (same architecture); the defaults are exact."""
+        approximate the program less exactly (same architecture); the defaults are exact.
+        `causal` masks attention to each position's prefix (most InterpBench cases)."""
         self.sop = sop
         self.vocab = set(vocab)
         self.max_len = max_len
         self.name = name
+        self.causal = causal
         self.mlp_exactness, self.softmax_coldness = mlp_exactness, softmax_coldness
         with _softmax_coldness(softmax_coldness):
             self.assembled = compiling.compile_rasp_to_model(
-                sop, self.vocab, max_len, compiler_bos="BOS", mlp_exactness=mlp_exactness
+                sop, self.vocab, max_len, causal=causal, compiler_bos="BOS", mlp_exactness=mlp_exactness
             )
         self._prng_key = jax.random.key(666)
         self.forward_fn = hk.without_apply_rng(hk.transform(self._forward))
         self._jit_accuracy = jax.jit(self._accuracy)
+        #: examples per evaluation batch: None (a whole split at once) up to LARGE_MODEL_PARAMS
+        self.eval_batch = None if self.n_params <= LARGE_MODEL_PARAMS else EVAL_BATCH
 
     # ----------------------------------------------------------------- forward pass
 
@@ -95,7 +101,7 @@ class Model:
 
     @property
     def n_params(self) -> int:
-        return int(sum(np.asarray(t).size for layer in self.params.values() for t in layer.values()))
+        return int(sum(t.size for layer in self.params.values() for t in layer.values()))
 
     # ----------------------------------------------------------------- weights
 
@@ -202,9 +208,14 @@ class Model:
             out[i] = all(pred[j] == target[j] for j in range(len(target)))
         return out
 
-    def predict(self, inputs: list[list], batch_size: int = 1024) -> list[list]:
+    def predict(self, inputs: list[list], batch_size: int | None = None) -> list[list]:
         """Decoded output sequences (BOS position included) for raw inputs (BOS first), in
-        batches. Only the inputs are encoded, so any target can be compared against the result."""
+        batches. Only the inputs are encoded, so any target can be compared against the result.
+
+        The default batch size is 1024 for models up to `LARGE_MODEL_PARAMS` and shrinks in
+        proportion above that (a 75M-parameter model: 137), to bound memory."""
+        if batch_size is None:
+            batch_size = max(1, min(1024, int(1024 * LARGE_MODEL_PARAMS / self.n_params)))
         width = self.max_len + 1
         dec = self.assembled.output_encoder.decode
         out = []
@@ -219,17 +230,27 @@ class Model:
         return out
 
     def exact_match(self, data: list[tuple[list, list]]) -> np.ndarray:
-        """Per-example exact-match correctness (bool array), BOS excluded, batched (`predict`)."""
+        """Per-example exact-match correctness (bool array), BOS excluded, batched (`predict`).
+
+        Positions whose target is None (`data.UNSCORED`) don't count."""
         preds = self.predict([x for x, _ in data])
-        return np.array([list(p[1:]) == list(y[1:]) for p, (_, y) in zip(preds, data)], dtype=bool)
+        return np.array([len(p) == len(y) and all(t is None or q == t for q, t in zip(p[1:], y[1:]))
+                         for p, (_, y) in zip(preds, data)], dtype=bool)
 
     def _accuracy(self, params, x, y):
         logits = self.forward_fn.apply(params, jnp.array(x)).unembedded_output
         return exact_match_accuracy(logits, x, y, self.pad_token)
 
     def accuracy(self, X, Y, params=None) -> float:
-        """Exact-sequence-match accuracy on encoded data (BOS and padding masked)."""
-        return self._jit_accuracy(self.params if params is None else params, X, Y)
+        """Exact-sequence-match accuracy on encoded data (BOS and padding masked), in batches
+        of `eval_batch` examples for large models."""
+        params = self.params if params is None else params
+        n = self.eval_batch
+        if n is None or len(X) <= n:
+            return self._jit_accuracy(params, X, Y)
+        correct = sum(round(float(self._jit_accuracy(params, X[i:i + n], Y[i:i + n])) * len(X[i:i + n]))
+                      for i in range(0, len(X), n))
+        return correct / len(X)
 
     # ----------------------------------------------------------------- comparison
 
@@ -289,10 +310,9 @@ class ModelDiff:
 def compile_program(program: str, source: str | None = None, max_len: int | None = None) -> Model:
     """Compile a base program (reference source by default) or a mutant's source."""
     from rasping import programs
-    from rasping.config import MAX_LEN
 
-    max_len = MAX_LEN if max_len is None else max_len
     p = programs.get(program)
+    max_len = p.max_len if max_len is None else max_len
     sop = programs.build_sop(source if source is not None else programs.reference_source(p.name),
                              p.name, max_len)
-    return Model(sop, p.vocab, max_len, p.name, mlp_exactness=p.mlp_exactness)
+    return Model(sop, p.vocab, max_len, p.name, mlp_exactness=p.mlp_exactness, causal=p.causal)

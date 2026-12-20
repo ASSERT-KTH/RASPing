@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO_ROOT / "data"  # input-output specifications (train/val/test JSONL)
 RASPBUGS_DIR = REPO_ROOT / "raspbugs"  # benchmark generation pipeline + manifest
 TRACRBENCH_DIR = REPO_ROOT / "tracrbench"  # second benchmark: mutants of TracrBench programs
+INTERPBENCH_DIR = REPO_ROOT / "interpbench"  # mutants of InterpBench's own programs
 RESULTS_DIR = REPO_ROOT / "results"  # tidy, versioned result tables (tracked)
 ARTIFACTS_DIR = REPO_ROOT / "paper_artifacts"  # generated tables / figures (tracked)
 RUNS_DIR = REPO_ROOT / "runs"  # raw run outputs incl. weights (gitignored)
@@ -31,6 +32,13 @@ MAX_LEN = 10
 #: Tracr's MLP sharpness (`mlp_exactness`) for RaspBugs programs (Tracr's default is 100;
 #: v1 used 120). TracrBench programs need more to compile exactly (see `TRACRBENCH`).
 MLP_EXACTNESS = 120
+
+#: Models with more parameters than this are evaluated (accuracy, validation loss, start
+#: agreement) in batches of `EVAL_BATCH` examples, and decoded (`Model.predict`) in smaller
+#: batches, to bound memory (F44). No current benchmark has models that large (RaspBugs and
+#: TracrBench at most 2.8M, InterpBench 0.2M), so every split is evaluated at once, as in v1.
+LARGE_MODEL_PARAMS = 10_000_000
+EVAL_BATCH = 256
 
 # --------------------------------------------------------------------------- TracrBench
 
@@ -67,6 +75,50 @@ class TracrBenchRules:
 
 
 TRACRBENCH = TracrBenchRules()
+
+# --------------------------------------------------------------------------- InterpBench
+
+
+@dataclass(frozen=True)
+class InterpBenchRules:
+    """How the InterpBench benchmark is built (fixed Dec 15, 2026, before any program was imported).
+
+    Source: github.com/FlyingPumba/InterpBench (Gupta, Arcuschin, Kwa & Garriga-Alonso, 2024;
+    MIT licence) at `commit`: the RASP programs `circuits_benchmark/benchmark/cases/case_<k>.py`
+    for k in `cases` (cases 40-131 are TracrBench's programs, already a benchmark here; there are
+    no cases 16 and 27; the IOI cases are not RASP). Their paper says the programs were written
+    with GPT-4 and that their ground truth is the program's own output.
+
+    A case is included if
+      1. it runs and compiles in our Tracr in its authors' domain: its vocabulary, maximum and
+         minimum length, causal setting, and Tracr's default `mlp_exactness` (they pass none),
+      2. compiled, it reproduces `rasp.evaluate` of the program on every test example,
+      3. it is not trivial: neither one constant output sequence nor copying the input reaches
+         `max_trivial_accuracy` exact-match accuracy on the test split,
+      4. it is not a duplicate: its source with helpers inlined (`programs.canonical_source`)
+         differs from every included case with a lower number and from every RaspBugs and
+         TracrBench program.
+    Specifications: inputs from the case's own sampler where it defines one (cases 1, 5, 17
+    balance their labels), otherwise lengths and tokens drawn uniformly; outputs from
+    `rasp.evaluate`; `spec_size` distinct examples (seed `spec_seed`), or every input when the
+    domain is smaller; split 80/10/10. The helpers a case imports (`shift_by`, `make_hist`, ...)
+    are inlined into its source, so that mutations reach them, as in RaspBugs.
+    Mutants: buggy and representable (as RaspBugs), then at most `mutants_per_program` per
+    program, stratified by mutation order (seed `sample_seed`).
+    """
+
+    repo: str = "https://github.com/FlyingPumba/InterpBench"
+    commit: str = "220791e4a9cd29957ed5edfa445e7c09152d7298"
+    cases: tuple = tuple(k for k in range(1, 40) if k not in (16, 27))
+    mlp_exactness: float = 100  # Tracr's default, which InterpBench uses
+    max_trivial_accuracy: float = 0.5
+    spec_size: int = 50_000
+    spec_seed: int = 0
+    mutants_per_program: int = 20
+    sample_seed: int = 0
+
+
+INTERPBENCH = InterpBenchRules()
 
 # --------------------------------------------------------------------------- labels
 

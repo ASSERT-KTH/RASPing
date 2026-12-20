@@ -150,7 +150,12 @@ class Trainer:
         self._loss = jax.jit(loss_apply)
 
     def _val_loss(self, params):
-        return self._loss(params, self.X_val, self.Y_val, self.model.pad_token)
+        X, Y, pad, n = self.X_val, self.Y_val, self.model.pad_token, self.model.eval_batch
+        if n is None or len(X) <= n:
+            return self._loss(params, X, Y, pad)
+        # large models: the mean over sequences, accumulated in batches
+        return sum(self._loss(params, X[i:i + n], Y[i:i + n], pad) * len(X[i:i + n])
+                   for i in range(0, len(X), n)) / len(X)
 
     def train(self) -> TrainResult:
         pad = self.model.pad_token

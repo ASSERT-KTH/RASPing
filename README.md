@@ -69,6 +69,7 @@ python experiments/main_repair/analyze.py --version v2
 | init control (§5.5) | `experiments/init_control/launch.py` | `python -m rasping.results collect init_control` + `experiments/init_control/weight_stats.py` |
 | TracrBench repair (v2) | `experiments/main_repair/launch.py --benchmark tracrbench` | `python -m rasping.results collect tracrbench_repair`, then `experiments/main_repair/analyze.py --benchmark tracrbench` |
 | TracrBench GP / BFS (v2) | `experiments/symbolic_baselines/launch.py --benchmark tracrbench --method gp\|bfs` | `experiments/symbolic_baselines/collect.py --benchmark tracrbench` |
+| InterpBench repair (v2) | `experiments/main_repair/launch.py --benchmark interpbench` | `python -m rasping.results collect interpbench_repair` |
 | init pilot (v2) | `experiments/init_pilot/launch.py` | `python -m rasping.results collect init_pilot`, then `experiments/init_pilot/analyze.py` |
 | trajectories (§5.6) | `experiments/trajectories/launch.py` | — |
 
@@ -89,6 +90,7 @@ rasping/            the package: config, programs, data, model, train, repair, b
                     baselines/ (GP, BFS), analysis, results, cluster, tables
 raspbugs/           benchmark generation pipeline + manifest raspbugs.jsonl.gz (see its README)
 tracrbench/         second benchmark: TracrBench programs, their import and mutants (see its README)
+interpbench/        third benchmark: InterpBench programs, their import and mutants (see its README)
 experiments/        one directory per paper experiment: launch.py / analyze.py
 data/               input-output specifications (train/val/test JSONL per program)
 results/<version>/  tidy result tables (tracked); v1_tmlr = the submitted paper

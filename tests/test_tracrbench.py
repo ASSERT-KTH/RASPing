@@ -174,7 +174,10 @@ def test_launch_paths_and_mutant_table():
     assert get_mutant(m.job_id).benchmark == "tracrbench"
     assert baseline_dir("gp", 5000, benchmark="tracrbench") == RUNS_DIR / "symbolic_baselines_tracrbench" / "gp_budget5000"
     assert baseline_dir("gp", 5000) == RUNS_DIR / "symbolic_baselines" / "gp_budget5000"  # RaspBugs unchanged
-    assert REPAIR_EXPERIMENT == {"raspbugs": "main_repair", "tracrbench": "tracrbench_repair"}
+    assert REPAIR_EXPERIMENT == {"raspbugs": "main_repair", "tracrbench": "tracrbench_repair",
+                                 "interpbench": "interpbench_repair"}
     t = mutant_table().set_index("job_id")
     assert t.loc[m.job_id, "benchmark"] == "tracrbench" and t.loc[m.job_id, "program"] == m.program
-    assert t["benchmark"].value_counts().to_dict() == {"tracrbench": 1153, "raspbugs": 847}
+    counts = t["benchmark"].value_counts().to_dict()
+    assert counts.pop("tracrbench") == 1153 and counts.pop("raspbugs") == 847
+    assert set(counts) <= {"interpbench"}  # its own tests check its size

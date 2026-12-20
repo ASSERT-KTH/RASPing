@@ -497,6 +497,159 @@ weights and training numerics (`tests/test_golden.py`).
 - **Invalidates:** nothing frozen. The init pilot and patience-500 runs were made without
   the flag. Their aggregate comparisons hold, but they can't be reproduced run by run.
 
+### F40 — Tracr-Injection's dyck program is wrong on long balanced words — `wontfix` (domain)
+- **Evidence:** the Tracr-Injection reference `dyck` program (`tracr_injection/source/dyck.py`),
+  compiled with its authors' settings (causal, max length 40, `mlp_exactness` 100), was checked
+  on a 5,000-example test split of lengths 5-39 (Dec 8, 2026, before any mutant was generated).
+  It answered 4,970 correctly. All 30 errors are balanced words of length 32-38 that it calls
+  unbalanced; batched and one-at-a-time decoding agree. It is correct on every word of length
+  31 or less in the split.
+- **Decision:** the dyck specification uses the authors' training lengths, 5-30
+  (`prepare_dyck_dataset(max_length=30)`), instead of their length-generalisation set capped at
+  the compiled maximum (5-39). `config.TracrInjectionRules` records the domains; int_sum and
+  count keep their largest sets, on which the references are correct.
+- **Invalidates:** nothing (no mutant had been generated).
+
+### F41 — The manifest build crashes on mutants whose program raises an unlisted error — `fixed`
+- **Evidence:** first Tracr-Injection mutants (Dec 9, 2026). `build_manifest.label` stopped with
+  "Unknown oracle output" on 8 int_sum mutants of orders 2-4. Each mutated
+  `list(range(MAX_DIGITS))[::-1]` into `[::0]`, so building the program raised
+  `ValueError: slice step cannot be zero` in the oracle's fixture (pytest "ERROR at setup of
+  test_model"). The v1 rules only recognise SyntaxError, TypeError, AttributeError, IndexError and
+  one AssertionError as a broken mutation.
+- **Fix:** an output with an error while setting up `test_model` (building the mutated program) is
+  `FAILED_MUTATION`. The rule is checked after all v1 rules, so it only labels outputs that used
+  to crash the build. RaspBugs and TracrBench labels are unchanged.
+- **Invalidates:** nothing.
+
+### F42 — Sharded mutation runs oversubscribed their CPUs and lost all work at the time limit — `fixed`
+- **Evidence:** Tracr-Injection mutation jobs (Dec 8-10, 2026). The int_sum order-5 job hit its
+  24-hour SLURM limit; orders 1-4 had taken 2-2.7 hours. The cause was `cosmic-ray init`, not the
+  shards (F45), but a killed sharded run would have lost its work: the shards ran in a temporary
+  directory. Separately, `exec_sharded` gave each shard
+  `os.cpu_count() // shards` BLAS/OpenMP threads. `os.cpu_count()` counts the node's 128 CPUs,
+  not the job's 8, so 8 shards ran 16 threads each on 8 CPUs.
+- **Fix:** threads per shard come from the job's CPUs (`os.sched_getaffinity`). Sharded orders
+  work in `<root>/results/<program>/work_order=<k>/` and resume when started again: the sampled
+  mutants and finished results are kept, and the sources are copied afresh. Tested by killing a
+  3-shard TracrBench run after 3 of 23 mutants and resuming it: the labels are identical to an
+  uninterrupted run. Unsharded runs (RaspBugs, TracrBench) are unchanged.
+- **Invalidates:** the `TIMEOUT` labels of 28 mutants (dyck 19 of 952, int_sum 9 of
+  800, orders 1-4). Their oracle hit the per-mutant limit (int_sum 30 min, dyck 1 hour); cosmic-ray
+  records that as a `normal` run whose output is `timeout`. Oversubscription may have caused
+  them. They were re-run with the corrected thread count and the same limits (job 18665185,
+  Dec 10). 21 timed out again, so their label stands. 1 finished: int_sum order 4 `31174a81`,
+  test accuracy 0.001, now `BUGGY_MODEL`. Its line in `tracr_int_sum_order=4.jsonl` was replaced,
+  and the original is kept as `.jsonl.pre_rerun`. The other 6 (dyck, orders 1, 3 and 4) were
+  killed when the job ran out of memory: 9 oracles shared 160 GB, with a peak of 167 GB. They were
+  re-run one per process with 600 GB (job 18673123, Dec 11):
+  - dyck order 1 `4c5394f6` is now `UNCOMPILABLE_MODEL`. Compiling it asks for a 268,324 × 268,324
+    float64 matrix (536 GiB), and the oracle labels any compile error that way. Its line was
+    replaced the same way.
+  - dyck order 3 `c6a3f1c1` timed out again.
+  - The other 4 (`1f3b8c4d`, `ca8b5f6b`, `a7160615`, `12f0eafd`) were OOM-killed again: together they
+    used more than 600 GB, and one oracle alone reached 554 GB. They keep the `TIMEOUT` label. A
+    model whose oracle needs that much memory cannot be repaired on an 80 GB GPU, so neither label
+    could make them repair candidates.
+
+  Final count: 26 of the 28 stay `TIMEOUT`, 1 is `BUGGY_MODEL`, 1 is `UNCOMPILABLE_MODEL`. int_sum
+  order 5 ran after the fix, so its 3 timeouts are genuine.
+
+### F43 — Tracr-Injection's count program is beyond our compute budget — `wontfix` (scope)
+- **Evidence:** reference check (`make_specs.py --check`, Dec 9-10, 2026, one CPU node, job
+  18658422). count compiles to 1,077,848,136 parameters in 7,009 s and takes another 6,674 s on
+  the 5,000-example test split, peaking at 17 GB; it is correct on all 5,000. Each mutant costs
+  the same in the oracle, about 24 core-hours, so up to 1,000 mutants (5 orders × 200) need
+  about 24,000 core-hours. Only one of the eight `berzelius-cpu` nodes was in service, and it was
+  shared. GPU nodes cancel jobs that leave their GPUs idle, which also rules out repair jobs that
+  start with a 2-hour compile. Each repair would train a 1B-parameter model.
+- **Decision:** count is removed from `config.TracrInjectionRules.programs` (Dec 10, 2026,
+  before any count mutant was generated), with its source file and specifications. The
+  benchmark is int_sum and dyck. The reference-check numbers above are its only count results.
+- **Invalidates:** nothing.
+
+### F44 — Repair evaluated whole splits at once, which does not fit Tracr-Injection's models — `fixed`
+- **Evidence:** repair timing pilot (Dec 10, 2026). Repair computes accuracy, validation loss
+  and start agreement on a whole split in one forward pass. That includes the training accuracy
+  of all 40,000 examples every epoch. A dyck model (75M parameters) needs about 120 KB of
+  activations per token, so the first test-split accuracy asked for 24.5 GB (out of memory on a
+  10 GB MIG slice). On a full A100, the first training accuracy asked for 196 GB. int_sum
+  (53M) ran out of memory on a MIG slice too.
+- **Fix:** models with more than `config.LARGE_MODEL_PARAMS` (10M) parameters are evaluated in
+  batches of `config.EVAL_BATCH` (256) examples, the training batch size. Accuracy and agreement
+  are summed as counts, so they are exact. The validation loss is the size-weighted mean of the
+  batch means, equal to the whole-split mean up to float rounding. RaspBugs and TracrBench models
+  (at most 2.8M) still evaluate a whole split at once, so their numbers are unchanged (golden
+  tests). `tests/test_tracr_injection.py::test_large_models_are_evaluated_in_batches` checks
+  that batched and whole-split evaluation agree.
+- **Invalidates:** nothing (no Tracr-Injection repair had run).
+
+### F45 — cosmic-ray cannot sample int_sum's order-5 mutants in any time limit — `fixed`
+- **Evidence:** the int_sum order-5 job ran `cosmic-ray init` for 24 hours (killed by SLURM), and
+  again for 9.4 hours (cancelled) without finishing. For an order k > 1 with a mutation limit,
+  the cosmic-ray fork reservoir-samples all k-combinations of mutations at distinct locations,
+  walking through every one. int_sum has 524 mutations: 3.1e9 combinations at order 4 (orders 1-4
+  took 2-2.7 hours per job), 3.2e11 at order 5, about 100 times more. dyck (179 mutations,
+  1.4e9 at order 5) was fine.
+- **Fix:** `raspbugs/sample_init.py` draws the same distribution by rejection: k distinct
+  mutations uniformly at random, redrawn if two share a location or the combination repeats.
+  The result is a uniform sample without replacement of the same set. `run_mutations.py` uses
+  it only for orders with more than 1e10 combinations (`MAX_ENUMERATED`), so every order
+  generated so far, and every RaspBugs and TracrBench order, used the fork's sampler. Its seed is
+  `<program>:<order>`; the fork's sampler is unseeded. `tests/test_tracr_injection.py` checks
+  the sample (distinct locations, no repeats, uniform). int_sum order 5 samples 200 mutants in
+  seconds.
+- **Invalidates:** nothing.
+
+### F46 — A row with no scored target made the training loss NaN — `fixed`
+- **Evidence (audit, Dec 20, 2026):** `cross_entropy_loss` averaged each row over its scored
+  positions, `sum(ce * mask) / sum(mask)`. A row whose targets are all None (`data.UNSCORED`)
+  divides 0 by 0, and the NaN spreads to the whole batch. InterpBench case_10 had 809 such rows
+  in train (99 val, 96 test): nearly every batch of 256 holds one, so every case_10 run would
+  have diverged in epoch 0 and been recorded as a failure (180 of the 3,672 queued runs, array
+  18723671, held before any ran). Such rows also counted as exact matches, a free 1.9% of test
+  accuracy. RaspBugs and TracrBench have no None targets; Tracr-Injection's specifications
+  always score the answer positions, so no recorded run is affected.
+- **Fix:** the denominator is `max(sum(mask), 1)`: such a row adds 0, and every other row is
+  unchanged bit for bit (golden tests pass unchanged). The InterpBench import drops inputs whose
+  outputs are all None (cases 10, 19 and 23; all three are excluded by F47 anyway).
+  `tests/test_interpbench.py` checks both.
+- **Invalidates:** nothing recorded. The queued InterpBench array is relaunched.
+
+### F47 — InterpBench rule 3 scored None outputs that exact match ignores — `fixed`
+- **Evidence (audit, Dec 20, 2026):** rule 3 (not trivial) compared whole output sequences,
+  None included, while `Model.exact_match`, the oracle and repair don't score None targets.
+  Scored as the model is scored, copying the input matches 100% of cases 10, 19, 21 and 23 (the
+  first import recorded 0–2%), and one constant output matches 69% of case 12 and 57% of case
+  32 (recorded 0%). All six are over the 50% limit. TracrBench's import has the same code, but
+  none of its 77 specifications has a None target, so its records are right.
+- **Fix:** `import_programs.matches` scores the constant and identity baselines like
+  `exact_match`. The rules themselves are unchanged; they are now applied as written, before
+  any InterpBench repair or baseline result exists. 24 of 37 cases are included (was 30). The
+  manifest is the old one minus the 80 mutants of cases 10, 12, 21 and 32 (19 and 23 had none):
+  328 mutants of 17 programs, every other selection unchanged. `tests/test_interpbench.py`
+  recomputes both baselines from each test split.
+- **Invalidates:** the 408-mutant InterpBench manifest of Dec 16, which no result used.
+
+### F48 — Tracr-Injection is dropped from the paper — `decision`
+- **Decision (Dec 16, 2026, after its repair results):** Tracr-Injection is not reported.
+  The authors' reasons: it has only two programs (the third, count, was out of budget, F43),
+  and doubts about its soundness. The known issues: the dyck reference is wrong outside a
+  restricted domain (F40); dyck's compiled start already scores about 50% (median 0.52), the F35 trivial-predictor
+  problem; and its repair design differs from the other benchmarks (20 mutants per program,
+  one seed, a 1,000-epoch cap, which 47.5% of compiled runs hit). Its source repository has no
+  licence, so its programs are not published here.
+- **Results at the time of the decision** (120 runs, array 18679767, 1,148 GPU-h), repaired
+  runs out of 20, at 99% / 100%: dyck compiled 19/0, rescaled 20/0, xavier 20/8; int_sum
+  compiled 3/0, rescaled 0/0, xavier 20/0 (best 0.9984). On int_sum, rescaled does worse than
+  compiled, unlike on every other benchmark.
+- **Where it is:** the local branch `tracr-injection` (commits `487676019`, benchmark;
+  `e6a4ea671`, `results/v2/tracr_injection_repair/`). The shared code it introduced stays: causal
+  compilation, unscored targets, batched evaluation (F44), sampled mutation orders (F45); its
+  tests are in `tests/test_infrastructure.py`. F40-F45 keep their Tracr-Injection evidence.
+- **Invalidates:** nothing. If the paper mentions large programs, report these runs as a
+  capped single-seed pilot rather than leave them out silently.
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

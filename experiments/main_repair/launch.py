@@ -51,8 +51,12 @@ def _check_inits(ctx, param, values):
 @click.option("--timeout-hours", type=float, default=24, show_default=True,
               help="SLURM time limit per run; run.json is written only at the end")
 @click.option("--extra", default="", help="Extra arguments passed to rasping.repair")
+@click.option("--full-gpu", is_flag=True, help="One full A100 per run instead of a MIG slice")
 @cluster.add_cli_options
-def main(benchmark, inits, seeds, programs, n_per_program, sample_seed, timeout_hours, extra, **cli):
+def main(benchmark, inits, seeds, programs, n_per_program, sample_seed, timeout_hours, extra, full_gpu,
+         **cli):
+    if full_gpu:
+        cli.update(gpus_per_node=1, slurm_additional_parameters={})  # no MIG reservation
     bench = BENCHMARKS[benchmark]
     unknown = set(programs) - set(bench.programs())
     if unknown:

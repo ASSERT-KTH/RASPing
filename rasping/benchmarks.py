@@ -1,4 +1,4 @@
-"""The two mutant benchmarks and their manifests.
+"""The mutant benchmarks and their manifests.
 
 A benchmark is a manifest (`<dir>/<name>.jsonl.gz`, one record per mutant: job_id, program,
 mutation_order, operators, source, diff, oracle accuracy) plus an architecture index
@@ -7,8 +7,9 @@ and `tracrbench/` (see their READMEs).
 
     RASPBUGS     847 mutants of hist, most_freq, reverse and sort (`rasping.raspbugs`)
     TRACRBENCH   mutants of the included TracrBench programs (`rasping.tracrbench`)
+    INTERPBENCH  mutants of the included InterpBench programs (`interpbench/`)
 
-Job ids are unique across benchmarks; `get_mutant(job_id)` finds a mutant in either.
+Job ids are unique across benchmarks; `get_mutant(job_id)` finds a mutant in any of them.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rasping import programs
-from rasping.config import MAX_LEN, RASPBUGS_DIR, TRACRBENCH_DIR
+from rasping.config import INTERPBENCH_DIR, RASPBUGS_DIR, TRACRBENCH_DIR
 
 if TYPE_CHECKING:
     from rasping.model import Model
@@ -39,7 +40,7 @@ class Mutant:
     mutations: list = field(default_factory=list, compare=False, hash=False)
     benchmark: str = "raspbugs"
 
-    def compile(self, max_len: int = MAX_LEN, **sharpness) -> Model:
+    def compile(self, max_len: int | None = None, **sharpness) -> Model:
         """Compile this mutant into a Transformer (`Model`).
 
         `sharpness` (`mlp_exactness`, `softmax_coldness`) is passed to `Model`; the defaults
@@ -48,8 +49,10 @@ class Mutant:
         from rasping.model import Model
 
         p = programs.get(self.program)
+        max_len = p.max_len if max_len is None else max_len
         sop = programs.build_sop(self.source, p.name, max_len, f"mutation_{p.name}_{self.job_id}")
-        return Model(sop, p.vocab, max_len, p.name, **{"mlp_exactness": p.mlp_exactness, **sharpness})
+        return Model(sop, p.vocab, max_len, p.name, causal=p.causal,
+                     **{"mlp_exactness": p.mlp_exactness, **sharpness})
 
 
 class Benchmark:
@@ -152,11 +155,13 @@ def stratified_ids(items: list[tuple[str, int]], n: int, seed: int = 0) -> list[
 
 RASPBUGS = Benchmark("raspbugs", RASPBUGS_DIR)
 TRACRBENCH = Benchmark("tracrbench", TRACRBENCH_DIR)
-BENCHMARKS = {b.name: b for b in (RASPBUGS, TRACRBENCH)}
+INTERPBENCH = Benchmark("interpbench", INTERPBENCH_DIR)
+BENCHMARKS = {b.name: b for b in (RASPBUGS, TRACRBENCH, INTERPBENCH)}
 
 #: Experiment (directory under runs/ and results/<version>/) of gradient-based repair on
 #: each benchmark: `experiments/main_repair/launch.py --benchmark <name>`.
-REPAIR_EXPERIMENT = {"raspbugs": "main_repair", "tracrbench": "tracrbench_repair"}
+REPAIR_EXPERIMENT = {"raspbugs": "main_repair", "tracrbench": "tracrbench_repair",
+                     "interpbench": "interpbench_repair"}
 
 
 def get_mutant(job_id: str) -> Mutant:

@@ -26,6 +26,10 @@ if TYPE_CHECKING:
 
 Example = tuple[list, list]
 
+#: Encoded target of a position that is not scored (a None target, e.g. InterpBench past
+#: the end of a shift). Losses and accuracies mask it out, like BOS and padding.
+UNSCORED = -1
+
 # --------------------------------------------------------------------------- jsonl
 
 
@@ -173,7 +177,7 @@ def unrepresentable_outputs(program: str, model: "Model", splits=("train", "val"
     RaspBugs (docs/FINDINGS.md F6).
     """
     vocab = set(model.assembled.output_encoder.encoding_map)
-    targets = {t for s in splits for _, y in load(program, s, data_dir) for t in y[1:]}
+    targets = {t for s in splits for _, y in load(program, s, data_dir) for t in y[1:] if t is not None}
     return targets - vocab
 
 
@@ -181,8 +185,9 @@ def encode(data: list[Example], model: "Model"):
     """Encode and pad a specification with `model`'s input/output encoders.
 
     Inputs are padded with `compiler_pad` to `max_len + 1` (BOS included). Output
-    positions that do not count (BOS and padding) are filled with an arbitrary token
-    of the output vocabulary; losses and accuracies mask them out.
+    positions that do not count are masked out by losses and accuracies: BOS and padding
+    (filled with an arbitrary token of the output vocabulary) and None targets (encoded
+    as `UNSCORED`).
 
     Raises KeyError if an output token is not in the model's output vocabulary (the
     compiled architecture cannot represent the target).
@@ -199,6 +204,10 @@ def encode(data: list[Example], model: "Model"):
         x = list(inp[:width]) + ["compiler_pad"] * (width - len(inp))
         y = list(out[:width]) + [filler] * (width - len(out))
         y[0] = filler
+        unscored = [i for i, t in enumerate(y) if t is None]
+        y = out_enc.encode([filler if t is None else t for t in y])
+        for i in unscored:
+            y[i] = UNSCORED
         X.append(jnp.array(in_enc.encode(x)))
-        Y.append(jnp.array(out_enc.encode(y)))
+        Y.append(jnp.array(y))
     return jnp.array(X), jnp.array(Y)

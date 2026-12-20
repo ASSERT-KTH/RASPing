@@ -97,8 +97,8 @@ def mutant_table(version: str | None = None) -> pd.DataFrame:
 
 
 #: Experiments whose runs are written by `rasping.repair` (collected with `collect`).
-REPAIR_EXPERIMENTS = ("main_repair", "tracrbench_repair", "spec_size", "init_control", "init_pilot",
-                      "trajectories")
+REPAIR_EXPERIMENTS = ("main_repair", "tracrbench_repair", "interpbench_repair",
+                      "spec_size", "init_control", "init_pilot", "trajectories")
 
 
 def _cli():

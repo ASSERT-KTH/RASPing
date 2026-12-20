@@ -30,7 +30,7 @@ import numpy as np
 
 from rasping import data
 from rasping.benchmarks import get_mutant
-from rasping.config import MAX_LEN, REPO_ROOT, TrainConfig
+from rasping.config import REPO_ROOT, TrainConfig
 from rasping.losses import LOSSES
 from rasping.model import INIT_SCHEMES, SOFTMAX_COLDNESS, Model
 from rasping.train import Trainer
@@ -66,8 +66,8 @@ def _start_model(mutant, init: str, compiled: Model, seed: int) -> Model:
     if kind == "soft":
         c = float(arg)
         exactness = c * compiled.mlp_exactness / SOFTMAX_COLDNESS
-        return mutant.compile(MAX_LEN, softmax_coldness=c, mlp_exactness=exactness)
-    model = mutant.compile(MAX_LEN)  # a fresh copy whose weights we replace
+        return mutant.compile(softmax_coldness=c, mlp_exactness=exactness)
+    model = mutant.compile()  # a fresh copy whose weights we replace
     model.set_prng_key(seed)
     if kind in INIT_SCHEMES:
         model.set_random_weights(kind)
@@ -78,19 +78,26 @@ def _start_model(mutant, init: str, compiled: Model, seed: int) -> Model:
     elif kind == "from":
         if arg == mutant.job_id:
             raise ValueError(f"from:{arg} must be another mutant")
-        model.set_weights(get_mutant(arg).compile(MAX_LEN).params)  # asserts identical shapes
+        model.set_weights(get_mutant(arg).compile().params)  # asserts identical shapes
     return model
 
 
-def _agreement(a: Model, b: Model, X) -> float:
-    """Fraction of inputs on which two models predict the same full output sequence."""
+def _agreement(a: Model, b: Model, X, Y) -> float:
+    """Fraction of inputs on which two models predict the same output on every scored
+    position (BOS, padding and unscored targets excluded, as in the accuracy)."""
     import jax.numpy as jnp
 
-    pa = jnp.argmax(a.forward(X).unembedded_output, -1)
-    pb = jnp.argmax(b.forward(X).unembedded_output, -1)
-    mask = jnp.ones_like(X).at[:, 0].set(0)
-    mask = jnp.where(X != a.pad_token, mask, 0)
-    return float(jnp.mean(jnp.all((pa == pb) | (mask == 0), axis=-1)))
+    def same(X, Y):
+        pa = jnp.argmax(a.forward(X).unembedded_output, -1)
+        pb = jnp.argmax(b.forward(X).unembedded_output, -1)
+        mask = jnp.ones_like(X).at[:, 0].set(0)
+        mask = jnp.where((X != a.pad_token) & (Y >= 0), mask, 0)
+        return jnp.all((pa == pb) | (mask == 0), axis=-1)
+
+    n = a.eval_batch
+    if n is None or len(X) <= n:
+        return float(jnp.mean(same(X, Y)))
+    return sum(int(jnp.sum(same(X[i:i + n], Y[i:i + n]))) for i in range(0, len(X), n)) / len(X)
 
 
 @dataclass
@@ -170,7 +177,7 @@ def repair(
     """
     check_init(init)
     mutant = get_mutant(job_id)
-    compiled = mutant.compile(MAX_LEN)
+    compiled = mutant.compile()
     # Benchmark mutants can represent every target output by construction (F6, F35).
     missing = data.unrepresentable_outputs(mutant.program, compiled)
     if missing:
@@ -185,7 +192,7 @@ def repair(
     initial_test_acc = float(compiled.accuracy(Xt, Yt))
     model = _start_model(mutant, init, compiled, seed)
     start_test_acc = float(model.accuracy(Xt, Yt))
-    start_agreement = 1.0 if model is compiled else _agreement(model, compiled, Xt)
+    start_agreement = 1.0 if model is compiled else _agreement(model, compiled, Xt, Yt)
 
     n_epochs = config.n_epochs
     if n_steps is not None:

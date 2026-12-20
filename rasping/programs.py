@@ -9,6 +9,12 @@ RaspBugs programs (`config.PROGRAMS`) are defined here. TracrBench programs are 
 `tracrbench/programs.json` (written by `tracrbench/import_programs.py`); only the
 included ones are registered (`tracrbench_programs()`). Their specifications live in
 `data/tracrbench/` and are generated from TracrBench's ground-truth functions.
+
+InterpBench programs (`interpbench_programs()`, `config.INTERPBENCH`) are read from
+`interpbench/programs.json` (written by `interpbench/import_programs.py`). Each keeps its
+authors' domain (vocabulary, maximum length, causal attention); its source's entry point is
+`make_program()`, and its specifications (`data/interpbench/`) come from `rasp.evaluate`.
+Positions whose output is None are not scored.
 """
 
 from __future__ import annotations
@@ -26,13 +32,23 @@ from typing import Callable
 
 from tracr.rasp import rasp
 
-from rasping.config import MAX_LEN, MLP_EXACTNESS, RASPBUGS_DIR, TRACRBENCH, TRACRBENCH_DIR
+from rasping.config import (
+    INTERPBENCH,
+    INTERPBENCH_DIR,
+    MAX_LEN,
+    MLP_EXACTNESS,
+    RASPBUGS_DIR,
+    TRACRBENCH,
+    TRACRBENCH_DIR,
+)
 
 SOURCE_DIR = RASPBUGS_DIR / "source"
 #: TracrBench programs: one record per program of eval_data.json, included or not.
 TRACRBENCH_PROGRAMS = TRACRBENCH_DIR / "programs.json"
 #: Prepended to every TracrBench program, as TracrBench's own pipeline does.
 TRACRBENCH_HEADER = "from tracr.rasp import rasp\n\n"
+#: InterpBench programs: one record per case, included or not.
+INTERPBENCH_PROGRAMS = INTERPBENCH_DIR / "programs.json"
 
 
 @dataclass(frozen=True)
@@ -45,21 +61,26 @@ class Program:
     mlp_exactness: float = MLP_EXACTNESS
     #: TracrBench: ground truth on a raw input list (a list, or one value for every position)
     ground_truth: Callable[[list], object] | None = None
+    #: Maximum input length (BOS excluded) of the specification and the compiled model
+    max_len: int = MAX_LEN
+    #: Compile with causal attention (InterpBench cases whose authors compile them causally)
+    causal: bool = False
 
-    def build(self, module: ModuleType, max_len: int = MAX_LEN) -> rasp.SOp:
+    def build(self, module: ModuleType, max_len: int | None = None) -> rasp.SOp:
         """Build the SOp from a module that defines this program's `make_*` function."""
-        return self._factory(module, max_len, self.vocab)
+        return self._factory(module, self.max_len if max_len is None else max_len, self.vocab)
 
     @property
     def source_path(self) -> Path:
-        root = RASPBUGS_DIR if self.benchmark == "raspbugs" else TRACRBENCH_DIR
+        root = {"raspbugs": RASPBUGS_DIR, "tracrbench": TRACRBENCH_DIR,
+                "interpbench": INTERPBENCH_DIR}[self.benchmark]
         return root / "source" / f"{self.name}.py"
 
     def data_file(self, split: str) -> str:
         """Specification file of a split, relative to the data directory."""
         if self.benchmark == "raspbugs":
             return f"{self.data_name}_{split}.jsonl"
-        return f"tracrbench/{self.data_name}_{split}.jsonl.gz"
+        return f"{self.benchmark}/{self.data_name}_{split}.jsonl.gz"
 
     def target(self, inputs: list) -> list:
         """TracrBench: the ground-truth output sequence for `inputs` (no BOS)."""
@@ -87,7 +108,6 @@ _PROGRAMS = {
 #: Historical names still found in data files and old result records.
 ALIASES = {p.data_name: p.name for p in _PROGRAMS.values()}
 
-
 def _ground_truth(source: str) -> Callable[[list], object]:
     ns: dict = {}
     exec(source, ns)
@@ -108,7 +128,8 @@ def _tracrbench() -> dict[str, Program]:
     for r in tracrbench_records():
         if not r["included"]:
             continue
-        assert r["name"] not in _PROGRAMS, f"TracrBench program {r['name']} shadows a RaspBugs program"
+        assert r["name"] not in _PROGRAMS, \
+            f"TracrBench program {r['name']} shadows another benchmark's program"
         entry = r["entry"]
         out[r["name"]] = Program(
             r["name"], r["name"], TRACRBENCH.vocab, lambda m, n, v, entry=entry: getattr(m, entry)(),
@@ -117,12 +138,36 @@ def _tracrbench() -> dict[str, Program]:
     return out
 
 
+@lru_cache(maxsize=1)
+def interpbench_records() -> tuple[dict, ...]:
+    """Every InterpBench case record (included or not), from `interpbench/programs.json`."""
+    if not INTERPBENCH_PROGRAMS.exists():
+        return ()
+    return tuple(json.loads(INTERPBENCH_PROGRAMS.read_text()))
+
+
+@lru_cache(maxsize=1)
+def _interpbench() -> dict[str, Program]:
+    out = {}
+    for r in interpbench_records():
+        if not r["included"]:
+            continue
+        assert r["name"] not in _PROGRAMS and r["name"] not in _tracrbench(), \
+            f"InterpBench program {r['name']} shadows another program"
+        out[r["name"]] = Program(
+            r["name"], r["name"], tuple(r["vocab"]), lambda m, n, v: m.make_program(),
+            benchmark="interpbench", mlp_exactness=INTERPBENCH.mlp_exactness,
+            max_len=r["max_len"], causal=r["causal"])
+    return out
+
+
 def canonical(name: str) -> str:
     """Map any historical program name (e.g. `most-freq`) to the canonical one."""
     name = ALIASES.get(name, name)
-    if name not in _PROGRAMS and name not in _tracrbench():
-        raise KeyError(f"Unknown program {name!r}; known: {sorted(_PROGRAMS)} and "
-                       f"{len(_tracrbench())} TracrBench programs")
+    if name not in _PROGRAMS and name not in _tracrbench() and name not in _interpbench():
+        raise KeyError(f"Unknown program {name!r}; known: {sorted(_PROGRAMS)}, "
+                       f"{len(_tracrbench())} TracrBench and "
+                       f"{len(_interpbench())} InterpBench programs")
     return name
 
 
@@ -130,7 +175,10 @@ def get(name: str | Program) -> Program:
     if isinstance(name, Program):  # e.g. a TracrBench program being imported
         return name
     name = canonical(name)
-    return _PROGRAMS[name] if name in _PROGRAMS else _tracrbench()[name]
+    for registry in (_PROGRAMS, _interpbench()):
+        if name in registry:
+            return registry[name]
+    return _tracrbench()[name]
 
 
 def all_programs() -> list[Program]:
@@ -141,6 +189,11 @@ def all_programs() -> list[Program]:
 def tracrbench_programs() -> list[Program]:
     """The included TracrBench programs, sorted by name."""
     return [p for _, p in sorted(_tracrbench().items())]
+
+
+def interpbench_programs() -> list[Program]:
+    """The included InterpBench programs, sorted by name."""
+    return [p for _, p in sorted(_interpbench().items())]
 
 
 def canonical_source(source: str) -> str:
@@ -197,8 +250,10 @@ def module_from_source(source: str, module_name: str | None = None) -> ModuleTyp
     return module
 
 
-def build_sop(source: str, program: str, max_len: int = MAX_LEN, module_name: str | None = None) -> rasp.SOp:
-    """Build the RASP SOp of `program` from (possibly mutated) source code."""
+def build_sop(source: str, program: str, max_len: int | None = None,
+              module_name: str | None = None) -> rasp.SOp:
+    """Build the RASP SOp of `program` from (possibly mutated) source code (at the program's
+    maximum length by default)."""
     return get(program).build(module_from_source(source, module_name), max_len)
 
 

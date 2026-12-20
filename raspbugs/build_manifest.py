@@ -3,12 +3,12 @@
 Step 1, `run_mutations.py`, writes `<root>/results/<program>/tracr_<program>_order=<k>.jsonl`:
 one line per mutant with the mutation and the oracle's pytest output. This script
 re-applies each diff to the reference source, labels the mutant from the oracle output
-and writes, for the benchmark in `<root>` (raspbugs or tracrbench):
+and writes, for the benchmark in `<root>` (raspbugs, tracrbench or interpbench):
 
     <root>/<root>.jsonl.gz  the benchmark: buggy mutants whose compiled output vocabulary can
                             represent the specification's outputs (F6), with source, diff, ...
-                            TracrBench: at most `config.TRACRBENCH.mutants_per_program` per
-                            program, stratified by mutation order (`selected`)
+                            TracrBench and InterpBench: at most `mutants_per_program` per
+                            program (`config`), stratified by mutation order (`selected`)
     <root>/mutants.csv.gz   every mutant with its status, `representable` and `selected`
 
     python raspbugs/build_manifest.py [--root raspbugs] [--results-dir <root>/results]
@@ -64,18 +64,19 @@ def label(result: dict) -> dict:
         if "REPRESENTABLE: " in out:  # TracrBench's oracle checks it while the model is compiled
             rec["oracle_representable"] = out.split("REPRESENTABLE: ")[1].split("\n")[0].strip() == "True"
         return rec
+    if "ERROR at setup of test_model" in out:
+        # Building the mutated program raised an error the v1 markers don't list (e.g. a
+        # ValueError from a slice step mutated to 0, F41). Checked last, so no label that
+        # the v1 rules give changes.
+        return {"status": "FAILED_MUTATION"}
     raise ValueError(f"Unknown oracle output: {out[:500]}")
 
 
 def is_representable(program: str, source: str) -> bool:
     from rasping import data, programs
-    from rasping.config import MAX_LEN
-    from rasping.model import Model
+    from rasping.model import compile_program
 
-    p = programs.get(program)
-    model = Model(programs.build_sop(source, p.name, MAX_LEN), p.vocab, MAX_LEN, p.name,
-                  mlp_exactness=p.mlp_exactness)
-    return not data.unrepresentable_outputs(p.name, model)
+    return not data.unrepresentable_outputs(program, compile_program(programs.get(program).name, source))
 
 
 def iter_mutants(root: Path, results_dir: Path):
@@ -102,18 +103,20 @@ def iter_mutants(root: Path, results_dir: Path):
 
 def select(rows: list[dict], name: str) -> None:
     """Mark the benchmark's mutants (`selected`): all representable ones for RaspBugs; for
-    TracrBench at most `mutants_per_program` per program, stratified by mutation order."""
+    TracrBench and InterpBench at most `mutants_per_program` per program, stratified by mutation
+    order."""
     from rasping.benchmarks import stratified_ids
-    from rasping.config import TRACRBENCH
+    from rasping.config import INTERPBENCH, TRACRBENCH
 
     for r in rows:
         r["selected"] = r["representable"]
-    if name != "tracrbench":
+    rules = {"tracrbench": TRACRBENCH, "interpbench": INTERPBENCH}.get(name)
+    if rules is None:
         return
     for program in sorted({r["program"] for r in rows}):
         cands = [(r["job_id"], r["mutation_order"]) for r in rows
                  if r["program"] == program and r["representable"]]
-        keep = set(stratified_ids(cands, TRACRBENCH.mutants_per_program, TRACRBENCH.sample_seed))
+        keep = set(stratified_ids(cands, rules.mutants_per_program, rules.sample_seed))
         for r in rows:
             if r["program"] == program:
                 r["selected"] = r["job_id"] in keep
