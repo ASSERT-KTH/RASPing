@@ -649,6 +649,48 @@ weights and training numerics (`tests/test_golden.py`).
   tests are in `tests/test_infrastructure.py`. F40-F45 keep their Tracr-Injection evidence.
 - **Invalidates:** nothing. If the paper mentions large programs, report these runs as a
   capped single-seed pilot rather than leave them out silently.
+### F49 — v2 tables used the 0.99 threshold only, and their CIs ignored clustering by program — `fixed` (analysis)
+- **Evidence (code audit, Dec 20, 2026):** `experiments/main_repair/analyze.py` `v2()` built
+  every table and paired test at `config.THRESHOLD` = 0.99, and `analysis.mean_ci` resamples
+  mutants. Recomputed from `results/v2` (per-run pass@1, %, at 0.99 / 1.0):
+
+  | | compiled | xavier | rescaled | GP | BFS |
+  |---|---|---|---|---|---|
+  | RaspBugs | 50.7 / 31.8 | 66.8 / 57.6 | 86.4 / 46.6 | 55.3 / 55.3 | 71.4 / 71.4 |
+  | TracrBench | 82.8 / 73.6 | 100.0 / 91.3 | 98.9 / 90.5 | 63.9 / 63.8 | 72.9 / 72.2 |
+
+  - **The ranking depends on the threshold.** On RaspBugs, rescaled − BFS is +15.0 points
+    at 0.99 and −24.9 at 1.0; rescaled − xavier is +19.6 at 0.99 and −11.0 at 1.0. On
+    TracrBench, compiled − BFS is +9.9 [+6.9, +13.0] at 0.99 and +1.4 [−1.7, +4.6] at 1.0.
+  - **The 0.99 allowance helps only GBPR.** GP and BFS stop at train fitness 1.0
+    (`gp.py`, `bfs.py`): none of their records lies in [0.99, 1), against 1,013 rescaled,
+    480 compiled and 234 xavier RaspBugs runs.
+  - **Clustering.** RaspBugs has 4 programs, and most_freq is a third of its mutants. At 0.99,
+    rescaled − xavier is +19.6 with a mutant-bootstrap CI of [+17.0, +22.3], but the
+    program-cluster CI is [−6.7, +52.4] and only 1 of 4 programs favours rescaled (most_freq,
+    where rescaled reaches 0.99 but almost never 1.0). Macro averages at 0.99: compiled 52.0,
+    xavier 75.2, rescaled 85.6, GP 55.4, BFS 77.3. TracrBench (58 programs) is barely
+    affected: its cluster CIs are two to three times as wide as the mutant ones, and pooled and
+    macro rates agree within 0.2 points.
+- **Fix:** `config.THRESHOLDS = (0.99, 1.0)`; `v2()` writes every table at both, tagged
+  `_99` / `_100`. New in `rasping.analysis`: `cluster_bootstrap_means` / `cluster_ci`
+  (two-stage: programs, then mutants within each drawn program; pooled or macro),
+  `pass_at_1_summary` (pooled pass@1 with mutant and program CIs, and the macro average),
+  `paired_difference_clustered`, and `check_complete`, which makes `v2()` fail unless
+  every manifest mutant has every start × seed and one GP/BFS record (a missing run used to
+  drop out of the denominator silently). New tables: `v2_summary_<t>`,
+  `v2_pass1_per_program_<t>`, `v2_paired_clustered_<t>` (and `v2_tracrbench_*`), plus
+  `v2_summary.csv`. `v2_pass1_by_program` is renamed `v2_pass1_by_group`.
+- **Caveat:** with 4 programs, the RaspBugs cluster intervals are coarse (they can only take
+  values from a few program combinations). They say that the RaspBugs comparisons do not
+  generalise beyond these programs, not where the effect lies.
+- **Tests:** `tests/test_analysis_v2.py` (`test_check_complete`,
+  `test_cluster_bootstrap_widens_with_correlated_clusters`,
+  `test_cluster_macro_weights_programs_equally`,
+  `test_summary_and_clustered_paired_difference`).
+- **Invalidates:** no results; the v2 paper tables and any claim stated at 0.99 only. The
+  paper should report both thresholds, say that the symbolic baselines stop only at 1.0,
+  and give per-program and macro results for RaspBugs.
 
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float

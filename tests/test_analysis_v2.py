@@ -95,3 +95,62 @@ def test_baseline_at_budget():
     assert at(10) == {"a": 0.0, "b": 0.1}
     assert at(60) == {"a": 1.0, "b": 0.1}
     assert at(100) == {"a": 1.0, "b": 0.4}
+
+
+def test_check_complete():
+    runs = runs_table({"a": {"j0": [1, 0, 1], "j1": [1, 1, 1]}, "b": {"j0": [0, 0, 0], "j1": [1, 1, 1]}})
+    analysis.check_complete(runs, ["j0", "j1"], ["a", "b"], [0, 1, 2])
+    with pytest.raises(ValueError, match="1 of 12 runs missing"):
+        analysis.check_complete(runs.iloc[1:], ["j0", "j1"], ["a", "b"], [0, 1, 2])
+    with pytest.raises(ValueError, match="duplicate"):
+        analysis.check_complete(pd.concat([runs, runs.iloc[:1]]), ["j0", "j1"], ["a", "b"], [0, 1, 2])
+    with pytest.raises(ValueError, match="not in the manifest"):
+        analysis.check_complete(runs, ["j0"], ["a", "b"], [0, 1, 2])
+    with pytest.raises(ValueError, match="missing"):  # a mutant of the manifest with no runs
+        analysis.check_complete(runs, ["j0", "j1", "j2"], ["a", "b"], [0, 1, 2])
+
+
+def test_cluster_bootstrap_widens_with_correlated_clusters():
+    # 4 programs x 100 mutants; mutants of a program all fail or all succeed
+    values = np.repeat([0.0, 1.0, 1.0, 0.0], 100)
+    clusters = np.repeat(["p", "q", "r", "s"], 100)
+    _, lo, hi = analysis.mean_ci(values, n_boot=2000)
+    est, clo, chi = analysis.cluster_ci(values, clusters, n_boot=2000)
+    assert est == 0.5 and hi - lo < 0.15 and clo <= 0.25 and chi >= 0.75
+    # constant values: degenerate interval, pooled or macro
+    assert analysis.cluster_ci(np.ones(10), np.repeat(["a", "b"], 5), n_boot=200) == (1.0, 1.0, 1.0)
+
+
+def test_cluster_macro_weights_programs_equally():
+    values = np.array([1.0] * 90 + [0.0] * 10)  # program "big" all succeed, "small" all fail
+    clusters = np.array(["big"] * 90 + ["small"] * 10)
+    pooled, _, _ = analysis.cluster_ci(values, clusters, n_boot=500)
+    macro, lo, hi = analysis.cluster_ci(values, clusters, macro=True, n_boot=500)
+    assert pooled == pytest.approx(0.9) and macro == pytest.approx(0.5)
+    assert lo == 0.0 and hi == 1.0  # with two programs, a resample can hold one program twice
+    # without within-program resampling, a one-cluster resample is that cluster's mean exactly
+    b = analysis.cluster_bootstrap_means(values, clusters, n_boot=500, within=False)
+    assert set(np.round(b, 6)) <= {0.0, 0.9, 1.0}
+
+
+def test_summary_and_clustered_paired_difference():
+    runs = pd.concat([
+        runs_table({"a": {f"h{i}": [1, 1] for i in range(6)}, "b": {f"h{i}": [1, 0] for i in range(6)}},
+                   program="hist"),
+        runs_table({"a": {f"s{i}": [0, 0] for i in range(2)}, "b": {f"s{i}": [0, 0] for i in range(2)}},
+                   program="sort"),
+    ])
+    pm = analysis.per_mutant(runs)
+    s = analysis.pass_at_1_summary(pm, n_boot=300).set_index("method")
+    assert s.loc["a", "pass1"] == pytest.approx(75) and s.loc["a", "macro"] == pytest.approx(50)
+    assert s.loc["b", "macro"] == pytest.approx(25) and s.loc["a", "programs"] == 2
+    d = analysis.paired_difference_clustered(pm, "a", "b", n_boot=300)
+    assert d["diff"] == pytest.approx(100 * 3 / 8) and d["macro"] == pytest.approx(25)
+    assert (d["programs_a_better"], d["programs_b_better"], d["programs"]) == (1, 0, 2)
+    assert d["cl_lo"] <= d["diff"] <= d["cl_hi"]
+
+
+def test_thresholds_constant():
+    from rasping.config import THRESHOLD, THRESHOLDS
+
+    assert THRESHOLDS[0] == THRESHOLD and THRESHOLDS[-1] == 1.0

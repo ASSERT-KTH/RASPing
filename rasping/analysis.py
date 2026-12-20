@@ -396,3 +396,118 @@ def baseline_at_budget(runs: pd.DataFrame, history: pd.DataFrame, budget: int) -
     out = runs[["job_id", "seed"]].copy()
     out["test_accuracy"] = out["job_id"].map(h).fillna(0.0).to_numpy()
     return out
+
+
+# --------------------------------------------------------------------------- v2: completeness and clustering
+# Mutants of one program share most of their structure, so they are not independent tasks:
+# a bootstrap over mutants treats a benchmark dominated by one program (RaspBugs: most_freq
+# is a third of the mutants) as if every mutant were a fresh draw. The cluster bootstrap
+# resamples programs, then mutants within each drawn program (two-stage), and the macro
+# average weights every program equally (F49).
+
+
+def check_complete(runs: pd.DataFrame, job_ids, methods, seeds, method_col: str = "arm") -> None:
+    """Raise ValueError unless `runs` has exactly one row per (method, mutant, seed) for every
+    mutant in `job_ids`, method in `methods` and seed in `seeds`, and no other mutants.
+
+    A missing run would otherwise drop out of the denominator silently (pass@1 averages the
+    runs a mutant has)."""
+    key = [method_col, "job_id", "seed"]
+    d = runs[runs[method_col].isin(methods)]
+    problems = []
+    dup = d[d.duplicated(key, keep=False)]
+    if len(dup):
+        problems.append(f"{len(dup)} duplicate rows, e.g. {dup[key].head(3).to_dict('records')}")
+    extra = sorted(set(d["job_id"]) - set(job_ids))
+    if extra:
+        problems.append(f"{len(extra)} mutants not in the manifest, e.g. {extra[:3]}")
+    want = pd.MultiIndex.from_product([list(methods), sorted(set(job_ids)), list(seeds)], names=key)
+    missing = want.difference(pd.MultiIndex.from_frame(d[key].drop_duplicates()))
+    if len(missing):
+        problems.append(f"{len(missing)} of {len(want)} runs missing, e.g. {list(missing[:3])}")
+    if problems:
+        raise ValueError("incomplete runs table: " + "; ".join(problems))
+
+
+def cluster_bootstrap_means(values, clusters, n_boot: int = 10_000, seed: int = 0,
+                            within: bool = True, macro: bool = False) -> np.ndarray:
+    """Means of `n_boot` cluster-bootstrap resamples of `values`.
+
+    Each resample draws as many clusters as there are, with replacement, and (`within`)
+    resamples the units of each drawn cluster with replacement, independently per draw.
+    `macro=False`: the mean over all drawn units (each unit weighs the same, like a pooled
+    rate); `macro=True`: the mean of the drawn clusters' means (each cluster weighs the same).
+    """
+    v = np.asarray(values, dtype=float)
+    c = np.asarray(clusters)
+    keys = list(dict.fromkeys(c.tolist()))
+    groups = [v[c == k] for k in keys]
+    sizes = np.array([len(g) for g in groups], dtype=float)
+    rng = np.random.default_rng(seed)
+    k = len(groups)
+    draws = rng.integers(0, k, (n_boot, k))  # cluster drawn in each slot of each resample
+    sums = np.zeros((n_boot, k))
+    for slot in range(k):
+        for ci, g in enumerate(groups):
+            rows = np.flatnonzero(draws[:, slot] == ci)
+            if not len(rows):
+                continue
+            if within:
+                sums[rows, slot] = g[rng.integers(0, len(g), (len(rows), len(g)))].sum(axis=1)
+            else:
+                sums[rows, slot] = g.sum()
+    n = sizes[draws]
+    return (sums / n).mean(axis=1) if macro else sums.sum(axis=1) / n.sum(axis=1)
+
+
+def cluster_ci(values, clusters, level: float = 0.95, n_boot: int = 10_000, seed: int = 0,
+               within: bool = True, macro: bool = False) -> tuple[float, float, float]:
+    """(estimate, lower, upper): the pooled mean (or, with `macro`, the mean of cluster means)
+    and its percentile cluster-bootstrap interval. With few clusters (RaspBugs has 4) the
+    interval is coarse: it can only take values from a handful of program combinations."""
+    v = np.asarray(values, dtype=float)
+    if len(v) == 0:
+        return np.nan, np.nan, np.nan
+    c = np.asarray(clusters)
+    est = pd.Series(v).groupby(c).mean().mean() if macro else v.mean()
+    boots = cluster_bootstrap_means(v, c, n_boot, seed, within, macro)
+    lo, hi = np.quantile(boots, [(1 - level) / 2, (1 + level) / 2])
+    return float(est), float(lo), float(hi)
+
+
+def pass_at_1_summary(pm: pd.DataFrame, methods: list[str] | None = None, cluster: str = "program",
+                      **ci) -> pd.DataFrame:
+    """Per method, in %: pooled pass@1 with its mutant-bootstrap CI (`ci_lo`, `ci_hi`) and its
+    cluster-bootstrap CI (`cl_lo`, `cl_hi`), and the macro average over `cluster` (programs)
+    with its cluster-bootstrap CI. `pm` comes from `per_mutant`."""
+    methods = methods or list(dict.fromkeys(pm["method"]))
+    rows = []
+    for m in methods:
+        d = pm[pm["method"] == m]
+        p, lo, hi = mean_ci(d["pass1"], **ci)
+        _, clo, chi = cluster_ci(d["pass1"], d[cluster], **ci)
+        mac, mlo, mhi = cluster_ci(d["pass1"], d[cluster], macro=True, **ci)
+        rows.append({"method": m, "mutants": len(d), "programs": d[cluster].nunique(),
+                     "pass1": 100 * p, "ci_lo": 100 * lo, "ci_hi": 100 * hi,
+                     "cl_lo": 100 * clo, "cl_hi": 100 * chi,
+                     "macro": 100 * mac, "macro_lo": 100 * mlo, "macro_hi": 100 * mhi})
+    return pd.DataFrame(rows)
+
+
+def paired_difference_clustered(pm: pd.DataFrame, a: str, b: str, cluster: str = "program",
+                                **ci) -> dict:
+    """pass@1 of `a` minus `b` (points) on their shared mutants: the pooled difference with its
+    mutant- and cluster-bootstrap CIs, and the macro (per-program) difference with its
+    cluster-bootstrap CI, plus how many programs favour each method."""
+    pa = pm[pm["method"] == a].set_index("job_id")
+    pb = pm[pm["method"] == b].set_index("job_id")
+    j = pa[["pass1", cluster]].join(pb[["pass1"]], rsuffix="_b", how="inner")
+    diff = j["pass1"] - j["pass1_b"]
+    d, lo, hi = mean_ci(diff, **ci)
+    _, clo, chi = cluster_ci(diff, j[cluster], **ci)
+    mac, mlo, mhi = cluster_ci(diff, j[cluster], macro=True, **ci)
+    by_prog = diff.groupby(j[cluster]).mean()
+    return {"a": a, "b": b, "mutants": len(j), "programs": len(by_prog),
+            "diff": 100 * d, "ci_lo": 100 * lo, "ci_hi": 100 * hi, "cl_lo": 100 * clo, "cl_hi": 100 * chi,
+            "macro": 100 * mac, "macro_lo": 100 * mlo, "macro_hi": 100 * mhi,
+            "programs_a_better": int((by_prog > 0).sum()), "programs_b_better": int((by_prog < 0).sum())}

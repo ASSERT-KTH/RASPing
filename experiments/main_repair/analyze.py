@@ -14,14 +14,25 @@ v2 (several starts x seeds per mutant; `config.V2_INITS`, `V2_SEEDS`): every met
 reported by pass@1, the mean over seeds of "this run repaired the mutant", averaged over
 mutants, with a 95% bootstrap CI over mutants (`analysis.pass_at_1`). GP and BFS (one
 run per mutant, `results/<version>/symbolic_baselines/`) join the tables when present,
-at `config.BASELINE_BUDGET`.
-    tables/v2_pass1_by_program.tex   pass@1 [CI] per method x program
-    tables/v2_pass1_by_order.tex     pass@1 [CI] per method x mutation order
-    tables/v2_seed_agreement.tex     GBPR starts: mutants repaired in no / some / all seeds
-    tables/v2_paired.tex             pass@1 differences between methods on the same mutants
-    tables/v2_order_trend.tex        change in pass@1 per mutation order, per method
-    tables/v2_baseline_budgets.tex   GP/BFS pass@1 at each budget in `config.BASELINE_BUDGETS`
-    figures/v2_pass1_by_order.pdf    pass@1 per mutation order with 95% CIs
+at `config.BASELINE_BUDGET`. The runs must be complete: every manifest mutant has every
+start x seed and one GP/BFS record (`analysis.check_complete`).
+
+Every table is written at each threshold in `config.THRESHOLDS` (tag _99 or _100): the
+ranking of methods changes between 0.99 and 1.0, and GP/BFS only stop at 1.0 (F49).
+Mutants of one program are not independent, so the summary and paired tables also give
+a cluster-bootstrap CI over programs and the macro average over programs.
+    tables/v2_summary_<t>.tex             pass@1, CI over mutants and over programs, macro
+    tables/v2_summary.csv                 the same at every threshold, machine-readable
+    tables/v2_pass1_per_program_<t>.tex   pass@1 per program x method, macro and pooled rows
+    tables/v2_pass1_by_group_<t>.tex      pass@1 [CI] per method x program (TracrBench:
+                                          attention / elementwise)
+    tables/v2_pass1_by_order_<t>.tex      pass@1 [CI] per method x mutation order
+    tables/v2_seed_agreement_<t>.tex      GBPR starts: mutants repaired in no / some / all seeds
+    tables/v2_paired_<t>.tex              pass@1 differences between methods on the same mutants
+    tables/v2_paired_clustered_<t>.tex    the same, pooled and macro, with CIs over programs
+    tables/v2_order_trend_<t>.tex         change in pass@1 per mutation order, per method
+    tables/v2_baseline_budgets_<t>.tex    GP/BFS pass@1 at each budget in `config.BASELINE_BUDGETS`
+    figures/v2_pass1_by_order_<t>.pdf     pass@1 per mutation order with 95% CIs
 """
 
 import click
@@ -32,17 +43,20 @@ import pandas as pd
 from rasping import analysis, raspbugs
 from rasping.baselines import experiment as baseline_experiment
 from rasping.baselines import records
-from rasping.benchmarks import REPAIR_EXPERIMENT
+from rasping.benchmarks import BENCHMARKS, REPAIR_EXPERIMENT
 from rasping.config import (
+    ARTIFACTS_DIR,
     BASELINE_BUDGET,
     BASELINE_BUDGETS,
     METHOD_LABEL,
     PROGRAMS,
+    THRESHOLDS,
     V2_INITS,
+    V2_SEEDS,
 )
 from rasping.programs import tracrbench_records
 from rasping.results import load_runs, mutant_table, results_dir
-from rasping.tables import latex_table, pct, save_figure, tt, write_table
+from rasping.tables import artifact_path, latex_table, pct, save_figure, tt, write_table
 
 
 def before_accuracy(df):
@@ -144,34 +158,89 @@ def groups(benchmark: str) -> tuple[dict[str, str], list[str]]:
     return {p: "attention" if a else "elementwise" for p, a in att.items()}, ["attention", "elementwise"]
 
 
+def thr_tag(threshold: float) -> str:
+    """File-name tag of a threshold: 0.99 -> "99", 1.0 -> "100"."""
+    return f"{round(100 * threshold)}"
+
+
+def ci_cell(p, lo, hi, sign="") -> str:
+    return f"{p:{sign}.1f} [{lo:{sign}.1f}, {hi:{sign}.1f}]"
+
+
+def check_complete(df, base, benchmark):
+    """Every manifest mutant has every start x seed, and one GP/BFS record each (S3)."""
+    ids = [m.job_id for m in BENCHMARKS[benchmark].mutants()]
+    analysis.check_complete(df, ids, list(V2_INITS), list(V2_SEEDS))
+    for label, b in base.items():
+        analysis.check_complete(b, ids, [label], sorted(b["seed"].unique()))
+
+
 def v2(df, version, benchmark="raspbugs"):
+    """Every table is written once per threshold in `config.THRESHOLDS`, tagged _99 / _100."""
     prefix = "v2_" if benchmark == "raspbugs" else f"v2_{benchmark}_"
     df = df.assign(arm=df["init"].map(analysis.init_arm))
     starts = [a for a in V2_INITS if a in set(df["arm"])] + sorted(set(df["arm"]) - set(V2_INITS))
     base = baseline_runs(version, BASELINE_BUDGET, benchmark)
+    check_complete(df, base, benchmark)
     cols = ["arm", "job_id", "seed", "program", "mutation_order", "test_accuracy"]
-    pm = analysis.per_mutant(pd.concat([df[cols], *[b[cols] for b in base.values()]]))
+    runs = pd.concat([df[cols], *[b[cols] for b in base.values()]])
     group_of, group_keys = groups(benchmark)
-    pm["group"] = pm["program"].map(group_of)
     methods = starts + list(base)
-    print(f"v2 {benchmark}: {df['job_id'].nunique()} mutants; starts {starts} "
-          f"(seeds {sorted(df['seed'].unique())}); baselines {list(base) or 'none'}")
+    print(f"v2 {benchmark}: {df['job_id'].nunique()} mutants of {df['program'].nunique()} programs; "
+          f"starts {starts} (seeds {sorted(df['seed'].unique())}); baselines {list(base) or 'none'}")
+    summaries = []
+    for threshold in THRESHOLDS:
+        pm = analysis.per_mutant(runs, threshold=threshold)
+        pm["group"] = pm["program"].map(group_of)
+        summaries.append(v2_tables(pm, version, benchmark, prefix, starts, methods, base, group_keys,
+                                   threshold).assign(threshold=threshold))
+    summary = pd.concat(summaries)
+    p = artifact_path(version, "tables", f"{prefix}summary.csv")
+    summary.to_csv(p, index=False, float_format="%.3f")
+    print(f"wrote {p.relative_to(ARTIFACTS_DIR.parent)}")
 
+
+def v2_tables(pm, version, benchmark, prefix, starts, methods, base, group_keys, threshold):
+    tag = thr_tag(threshold)
     label = tt if benchmark == "raspbugs" else str.capitalize
-    pass1_table(pm, "group", group_keys, methods, version, f"{prefix}pass1_by_program.tex", label)
+    pass1_table(pm, "group", group_keys, methods, version, f"{prefix}pass1_by_group_{tag}.tex", label)
     orders = sorted(pm["mutation_order"].unique())
-    by_order = pass1_table(pm, "mutation_order", orders, methods, version, f"{prefix}pass1_by_order.tex",
+    by_order = pass1_table(pm, "mutation_order", orders, methods, version, f"{prefix}pass1_by_order_{tag}.tex",
                            lambda o: f"Order {o}")
 
+    # pooled pass@1 with mutant- and program-level CIs, and the macro average over programs
+    summary = analysis.pass_at_1_summary(pm, methods)
+    write_table(version, f"{prefix}summary_{tag}.tex", latex_table(
+        ["Method", "Mutants", "Programs", "pass@1", "95\\% CI (mutants)", "95\\% CI (programs)",
+         "Macro pass@1 [95\\% CI (programs)]"],
+        [[method_label(r.method), r.mutants, r.programs, f"{r.pass1:.1f}", f"[{r.ci_lo:.1f}, {r.ci_hi:.1f}]",
+          f"[{r.cl_lo:.1f}, {r.cl_hi:.1f}]", ci_cell(r.macro, r.macro_lo, r.macro_hi)]
+         for r in summary.itertuples()]))
+    print(f"  threshold {threshold}:")
+    for r in summary.itertuples():
+        print(f"    {r.method:>9}: pass@1 {r.pass1:5.1f} mutant CI [{r.ci_lo:.1f}, {r.ci_hi:.1f}] "
+              f"program CI [{r.cl_lo:.1f}, {r.cl_hi:.1f}]  macro {ci_cell(r.macro, r.macro_lo, r.macro_hi)}")
+
+    # one row per program, one column per method; macro and pooled rows at the bottom
+    per = pm.pivot_table(index="program", columns="method", values="pass1", aggfunc="mean") * 100
+    n = pm[pm["method"] == methods[0]].groupby("program").size()
+    rows = [[tt(prog), n[prog], *[f"{per.loc[prog, m]:.1f}" if m in per.columns else "--" for m in methods]]
+            for prog in per.index]
+    s = summary.set_index("method")
+    rows.append([r"\textbf{Macro}", len(per), *[f"{s.loc[m, 'macro']:.1f}" for m in methods]])
+    rows.append([r"\textbf{All}", int(n.sum()), *[f"{s.loc[m, 'pass1']:.1f}" for m in methods]])
+    write_table(version, f"{prefix}pass1_per_program_{tag}.tex", latex_table(
+        ["Program", "Mutants", *map(method_label, methods)], rows))
+
     s = analysis.seed_agreement(pm, starts)
-    write_table(version, f"{prefix}seed_agreement.tex", latex_table(
+    write_table(version, f"{prefix}seed_agreement_{tag}.tex", latex_table(
         ["Start", "Seeds", "None", "Some", "All", "pass@1", "pass@n"],
         [[r.method, r.seeds, pct(r.none), pct(r.some), pct(r.all), pct(r.pass1), pct(r.pass_n)]
          for r in s.itertuples()]))
 
     pairs = [(a, b) for a, b in PAIRS if a in methods and b in methods]
     pairs += [(a, b) for a in starts for b in base]
-    rows = []
+    rows, crows = [], []
     for a, b in pairs:
         d = analysis.paired_difference(pm.assign(program=pm["group"]), a, b, by="program").set_index("program")
         rows.append([f"{method_label(a)} $-$ {method_label(b)}",
@@ -179,11 +248,23 @@ def v2(df, version, benchmark="raspbugs"):
                        if p in d.index else "--" for p in [*group_keys, "All"]],
                      f"{d.loc['All', 'a_better']}/{d.loc['All', 'b_better']}",
                      f"{d.loc['All', 'sign_p']:.2g}"])
-    write_table(version, f"{prefix}paired.tex", latex_table(
+        c = analysis.paired_difference_clustered(pm, a, b)
+        crows.append([f"{method_label(a)} $-$ {method_label(b)}", c["mutants"],
+                      ci_cell(c["diff"], c["ci_lo"], c["ci_hi"], "+"), f"[{c['cl_lo']:+.1f}, {c['cl_hi']:+.1f}]",
+                      ci_cell(c["macro"], c["macro_lo"], c["macro_hi"], "+"),
+                      f"{c['programs_a_better']}/{c['programs_b_better']}/{c['programs']}"])
+        print(f"    {a} - {b}: {c['diff']:+.1f} mutant CI [{c['ci_lo']:+.1f}, {c['ci_hi']:+.1f}] "
+              f"program CI [{c['cl_lo']:+.1f}, {c['cl_hi']:+.1f}] macro {c['macro']:+.1f} "
+              f"[{c['macro_lo']:+.1f}, {c['macro_hi']:+.1f}] programs a/b better "
+              f"{c['programs_a_better']}/{c['programs_b_better']}")
+    write_table(version, f"{prefix}paired_{tag}.tex", latex_table(
         ["Difference (points)", *map(label, group_keys), "All", "Better (a/b)", "Sign test $p$"], rows))
+    write_table(version, f"{prefix}paired_clustered_{tag}.tex", latex_table(
+        ["Difference (points)", "Mutants", "Pooled [95\\% CI (mutants)]", "95\\% CI (programs)",
+         "Macro [95\\% CI (programs)]", "Programs a/b better (of)"], crows))
 
     tr = analysis.order_trend(pm, methods)
-    write_table(version, f"{prefix}order_trend.tex", latex_table(
+    write_table(version, f"{prefix}order_trend_{tag}.tex", latex_table(
         ["Method", "Mutants", "pass@1 change per order (points) [95\\% CI]"],
         [[method_label(r.method), r.mutants, f"{r.slope:+.1f} [{r.ci_lo:+.1f}, {r.ci_hi:+.1f}]"]
          for r in tr.itertuples()]))
@@ -192,10 +273,11 @@ def v2(df, version, benchmark="raspbugs"):
         rows = []
         for b in BASELINE_BUDGETS:
             at = baseline_runs(version, b, benchmark)
-            pmb = analysis.per_mutant(pd.concat([t[cols] for t in at.values()]))
+            cols = ["arm", "job_id", "seed", "program", "mutation_order", "test_accuracy"]
+            pmb = analysis.per_mutant(pd.concat([t[cols] for t in at.values()]), threshold=threshold)
             t = analysis.pass_at_1(pmb).set_index("method")
             rows.append([b, *[cell(t.loc[m]) if m in t.index else "--" for m in base]])
-        write_table(version, f"{prefix}baseline_budgets.tex",
+        write_table(version, f"{prefix}baseline_budgets_{tag}.tex",
                     latex_table(["Budget (programs)", *base], rows))
 
     fig, ax = plt.subplots(figsize=(6, 4))
@@ -206,10 +288,11 @@ def v2(df, version, benchmark="raspbugs"):
                     marker="o", capsize=3, label=method_label(m))
     ax.set_xticks(orders)
     ax.set_xlabel("Mutation order")
-    ax.set_ylabel("pass@1 (%)")
+    ax.set_ylabel(f"pass@1 (%), repaired = test accuracy $\\geq$ {threshold:g}")
     ax.set_ylim(0, 100)
     ax.legend(fontsize=7)
-    save_figure(fig, version, f"{prefix}pass1_by_order.pdf")
+    save_figure(fig, version, f"{prefix}pass1_by_order_{tag}.pdf")
+    return summary
 
 
 @click.command()

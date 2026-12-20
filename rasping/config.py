@@ -132,6 +132,11 @@ METHOD_LABEL = "GBPR"
 #: is at least this value.
 THRESHOLD = 0.99
 
+#: v2 tables are written at both thresholds: 0.99 (the v1 criterion) and 1.0 (exact on
+#: the whole test split). GP and BFS stop only at train fitness 1.0, so the 1% allowance
+#: of 0.99 helps only GBPR, and the ranking of methods changes between the two (F49).
+THRESHOLDS = (0.99, 1.0)
+
 #: v2 main reruns: starting points (`rasping.repair.INITS`), chosen from the init pilot,
 #: and seeds. Results are reported as pass@1 over the seeds (`analysis.pass_at_1`).
 #: soft:10 was dropped before launch (Nov 26, 2026): in the pilot it never beat rescaled
