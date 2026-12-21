@@ -47,7 +47,8 @@ def collect(run_root: str | Path, out_dir: str | Path, with_curves: bool = True)
                 key = {k: rec[k] for k in RUN_KEYS}
                 if "logit_scale" in rec:  # runs that vary training settings (controls, tuning)
                     key.update(logit_scale=rec["logit_scale"], adam_eps=rec["adam_eps"],
-                               learning_rate=cfg.get("learning_rate"))
+                               learning_rate=cfg.get("learning_rate"),
+                               selection=cfg.get("selection", "val_loss"))  # F56
                 for e in range(len(c["train_losses"])):
                     curves.append({**key, "epoch": e,
                                    "train_loss": float(c["train_losses"][e]),

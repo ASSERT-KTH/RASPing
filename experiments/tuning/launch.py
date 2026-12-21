@@ -1,7 +1,7 @@
 """Launch the tuning pilot (`config.TuningPilot`): pilot tuning mutants x starts x configs.
 
 One run per (mutant, start, config) at seed 0, writing
-`runs/tuning/pilot/<program>/<job_id>/<start>_<settings>_seed_<s>/` (settings: lr, logit scale,
+`runs/tuning/<stage>/<program>/<job_id>/<start>_<settings>_seed_<s>/` (settings: lr, logit scale,
 Adam eps; `tuning.Config.settings`). Finished runs are skipped.
 The calibration of the same programs' references runs through the controls launcher:
 
@@ -16,7 +16,8 @@ from rasping import cluster, tuning
 from rasping.config import RUNS_DIR, TUNING_PILOT
 
 
-def run_dir(program: str, job_id: str, start: str, config: tuning.Config, seed: int, stage: str = "pilot"):
+def run_dir(program: str, job_id: str, start: str, config: tuning.Config, seed: int,
+            stage: str = TUNING_PILOT.stage):
     return RUNS_DIR / "tuning" / stage / program / job_id / f"{start}_{config.settings}_seed_{seed}"
 
 
@@ -31,7 +32,8 @@ def commands() -> list[list[str]]:
                 out_dir = run_dir(m.program, m.job_id, start, c, d.seed)
                 if not (out_dir / "run.json").exists():
                     out.append(["python", "-m", "rasping.repair", "--job-id", m.job_id, "--out", str(out_dir),
-                                "--init", start, "--seed", str(d.seed), *c.args()])
+                                "--init", start, "--seed", str(d.seed), "--selection", d.selection,
+                                *c.args()])
     return out
 
 

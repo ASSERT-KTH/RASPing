@@ -1,12 +1,12 @@
 """Gradient-based repair of one benchmark mutant (or a reference program, for controls), end to end.
 
     compile mutant -> (optionally re-initialise weights) -> encode specification
-    -> train with early stopping on validation loss -> evaluate on the test split
+    -> train with early stopping on validation errors and loss (F56) -> evaluate on the test split
 
 Each run writes one directory:
     run.json      config, provenance and results (see `RunRecord`)
     curves.npz    train_losses, train_accs, val_losses (per epoch); val_accs and
-                  selected_test_accs (test accuracy of the best-val-loss params) every val_every
+                  selected_test_accs (test accuracy of the params selected so far) every val_every
     model.npy     final (best) parameters                      [gitignored]
     trajectory.pkl parameter trajectory, if requested          [gitignored]
 
@@ -188,8 +188,10 @@ def repair(
     budget by setting the epoch count (spec-size ablation). `job_id` may be
     `reference:<program>`, the correct program (controls). `logit_scale` multiplies the logits
     in the loss (`losses.scaled_cross_entropy_loss`; 1 = the method); `adam_eps` is Adam's
-    epsilon (1e-8 = the method). Early stopping and the returned parameters always follow
-    the unscaled validation cross-entropy (F55).
+    epsilon (1e-8 = the method). The validation loss that early stopping and selection use
+    is the unscaled cross-entropy (F55). By default (`config.selection`, F56) the run returns
+    the parameters with the fewest validation errors (ties: lowest loss), and trains while
+    either the errors or the loss improve.
     """
     check_init(init)
     mutant = get_mutant(job_id)
@@ -240,6 +242,7 @@ def repair(
         store_trajectory=store_trajectory, trajectory_store_interval=trajectory_store_interval,
         wandb_run=wandb_run, progress=progress, seed=seed, adam_eps=adam_eps,
         val_loss_fn=cross_entropy_loss,  # early stopping monitors the unscaled loss (F55)
+        selection=config.selection,  # fewest validation errors, then loss (F56)
     )
     t0 = time.time()
     result = trainer.train()
@@ -292,6 +295,8 @@ def _init_option(ctx, param, value):
 @click.option("--n-steps", type=int, default=None, help="Fixed gradient-step budget")
 @click.option("--n-epochs", type=int, default=TrainConfig.n_epochs, show_default=True)
 @click.option("--learning-rate", type=float, default=TrainConfig.learning_rate, show_default=True)
+@click.option("--selection", type=click.Choice(["val_errors", "val_loss"]), default=TrainConfig.selection,
+              show_default=True, help="What early stopping and the returned parameters follow (F56)")
 @click.option("--patience", type=int, default=TrainConfig.early_stopping_patience, show_default=True)
 @click.option("--store-trajectory", is_flag=True)
 @click.option("--trajectory-interval", type=int, default=50, show_default=True)
@@ -301,9 +306,10 @@ def _init_option(ctx, param, value):
               help="Multiply the logits in the loss (F51 control; 1 = the method)")
 @click.option("--adam-eps", type=float, default=1e-8, show_default=True,
               help="Adam's epsilon (F51 control; 1e-8 = the method)")
-def main(job_id, out_dir, init, seed, n_train, n_val, n_steps, n_epochs, learning_rate, patience,
+def main(job_id, out_dir, init, seed, n_train, n_val, n_steps, n_epochs, learning_rate, selection, patience,
          store_trajectory, trajectory_interval, no_weights, wandb_project, logit_scale, adam_eps):
-    config = TrainConfig(n_epochs=n_epochs, early_stopping_patience=patience, learning_rate=learning_rate)
+    config = TrainConfig(n_epochs=n_epochs, early_stopping_patience=patience, learning_rate=learning_rate,
+                         selection=selection)
     rec = repair(job_id, out_dir, config, init, seed, n_train, n_val, n_steps,
                  store_trajectory, trajectory_interval, not no_weights, wandb_project,
                  logit_scale=logit_scale, adam_eps=adam_eps)

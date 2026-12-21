@@ -175,3 +175,103 @@ def test_packed_jobs_skip_finished_runs(tmp_path):
     out = cluster.run_commands([["sh", "-c", f"touch {done}/ran", "--out", str(done)],
                                 ["sh", "-c", f"mkdir -p {todo} && touch {todo}/ran", "--out", str(todo)]])
     assert "skipped (finished)" in out and not (done / "ran").exists() and (todo / "ran").exists()
+
+
+def test_early_stopping_on_errors_then_loss():
+    """F56: the returned parameters have the fewest errors (ties: lowest loss); training goes
+    on while either the errors or the loss improve."""
+    from rasping.train import EarlyStopping
+
+    es = EarlyStopping(patience=2, min_delta=1e-4)
+    assert not es(1.0, "a", 1, errors=5)
+    assert not es(2.0, "b", 2, errors=3)  # fewer errors, higher loss: selected, progress
+    assert (es.best_params, es.best_errors, es.counter) == ("b", 3, 0)
+    assert not es(0.5, "c", 3, errors=4)  # lowest loss so far, more errors: progress, not selected
+    assert (es.best_params, es.counter) == ("b", 0)
+    assert not es(1.9, "d", 4, errors=3)  # equal errors, lower loss than b: selected, but the
+    assert (es.best_params, es.best_step, es.counter) == ("d", 4, 1)  # loss is not a new low
+    assert es(0.6, "e", 5, errors=6)  # no progress twice: stop
+    assert es.best_params == "d"
+
+
+def test_errors_rising_before_falling_do_not_stop_training():
+    """The case the stage-0 review found: errors lowest at the first check, then near 100%
+    wrong while the loss falls, then 0. Training must go on and return the 0-error weights."""
+    from rasping.train import EarlyStopping
+
+    es = EarlyStopping(patience=3, min_delta=1e-4)
+    checks = [(2.33, 4561)] + [(2.33 - 0.01 * k, 4999) for k in range(1, 20)] + [(1.0, 0)]
+    stopped = [es(loss, f"p{k}", k, errors=e) for k, (loss, e) in enumerate(checks)]
+    assert not any(stopped) and es.best_params == "p20" and es.best_errors == 0
+
+
+def test_trainer_returns_the_fewest_error_parameters():
+    """F56: with selection='val_errors' the returned parameters are those of the check with
+    the fewest validation errors, even when a later check has a lower validation loss."""
+    model = compile_program("reverse")
+    model.set_random_weights("xavier")
+    X, Y = data.encode(data.load("reverse", "train")[:256], model)
+    Xv, Yv = data.encode(data.load("reverse", "val")[:100], model)
+    tr = Trainer(model, X, Y, cross_entropy_loss, n_epochs=3, batch_size=64, lr=1e-3, X_val=Xv, Y_val=Yv,
+                 early_stopping_patience=100, progress=False, selection="val_errors")
+    seen, losses, accs = [], iter([1.0, 0.9, 0.5]), iter([0.5, 0.97, 0.9])
+    tr._val_loss = lambda params: (seen.append(jax_leaves(params)), next(losses))[1]
+    real_accuracy = model.accuracy
+    model.accuracy = lambda X_, Y_, params=None: next(accs) if X_ is Xv else real_accuracy(X_, Y_, params)
+    res = tr.train()
+    assert tr.early_stopper.best_errors == 3 and res.best_step == 2 * len(X) // 64
+    assert all(np.array_equal(a, b) for a, b in zip(jax_leaves(model.params), seen[1]))
+    with pytest.raises(ValueError):
+        Trainer(model, X, Y, cross_entropy_loss, selection="val_acc")
+
+
+def test_repair_selects_on_errors_by_default():
+    assert TrainConfig.selection == "val_errors"
+    from click.testing import CliRunner
+
+    from rasping.repair import main
+
+    help_text = CliRunner().invoke(main, ["--help"]).output
+    assert "--selection" in help_text and "val_errors" in help_text
+
+
+def test_pilot2_commands_and_collect_keys(tmp_path):
+    """F56 wiring: the rerun passes --selection and writes to its own stage; collected curves
+    of runs differing only in selection stay apart (old runs count as val_loss)."""
+    import importlib.util
+
+    from rasping.config import REPO_ROOT
+    from rasping.results import collect
+
+    spec = importlib.util.spec_from_file_location("tuning_launch", REPO_ROOT / "experiments/tuning/launch.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for c in mod.commands():
+        assert c[c.index("--selection") + 1] == TUNING_PILOT.selection == "val_errors"
+        assert f"/tuning/{TUNING_PILOT.stage}/" in c[c.index("--out") + 1]
+    for sel in (None, "val_errors"):
+        d = tmp_path / str(sel)
+        d.mkdir()
+        cfg = {"learning_rate": 1e-4, **({"selection": sel} if sel else {})}
+        rec = {"job_id": "x", "init": "xavier", "seed": 0, "n_train": 10, "logit_scale": 1.0,
+               "adam_eps": 1e-8, "config": cfg, "epoch_end_times_s": [1.0]}
+        (d / "run.json").write_text(json.dumps(rec))
+        np.savez(d / "curves.npz", train_losses=[0.5], train_accs=[1.0], val_losses=[0.4], val_accs=[0.5])
+    collect(tmp_path, tmp_path / "out")
+    vc = pd.read_csv(tmp_path / "out" / "val_curves.csv.gz")
+    assert sorted(vc["selection"]) == ["val_errors", "val_loss"]
+
+
+def test_errors_mode_never_stops_before_the_loss_rule():
+    """F56: every check the loss-only rule counts as progress is progress with errors too, so
+    a run stops no earlier than in v2 (a slow loss decrease, < min_delta per check, adds up)."""
+    from rasping.train import EarlyStopping
+
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        losses = np.cumsum(rng.normal(-3e-5, 1e-4, 300)) + 2.0
+        errors = rng.integers(0, 50, 300)
+        old, new = EarlyStopping(20, 1e-4), EarlyStopping(20, 1e-4)
+        stop_old = next((k for k, v in enumerate(losses) if old(v)), 300)
+        stop_new = next((k for k, (v, e) in enumerate(zip(losses, errors)) if new(v, errors=int(e))), 300)
+        assert stop_new >= stop_old

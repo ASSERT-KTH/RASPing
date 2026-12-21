@@ -819,6 +819,30 @@ weights and training numerics (`tests/test_golden.py`).
   `curves.npz` are unscaled. The calibration arm uses no early stopping (fixed 100 epochs).
 - **Invalidates:** nothing (no scaled run had been made).
 
+### F56 — Runs returned the lowest-loss parameters, not the most correct ones — `fixed`
+- **Evidence (tuning pilot, Dec 21, 2026; array 18788842, 144 runs on 8 TracrBench tuning
+  mutants):** a run returned the parameters with the lowest validation loss. 36 runs ended
+  below 100% validation accuracy; 17 of them had reached 100% at an earlier 10-epoch check
+  (4 of 11 at T = 1, 13 of 25 at T = 100). The repair criterion is exact match, and the
+  loss can keep falling (sharper correct tokens) while a few sequences stay or turn wrong.
+- **Fix:** `TrainConfig.selection = "val_errors"`: a run returns the parameters with the
+  fewest wrong validation sequences, ties broken by the lower validation loss. Stopping is
+  separate: training goes on while either the errors reach a new low or the loss improves
+  as in v2 (by `min_delta` on its last improvement), so a run never stops earlier than under
+  the v2 rule. A first version also stopped on errors first; the review found it returned
+  the start's weights when errors rose before falling (element_second, T = 100: errors
+  4,561 at epoch 0, about 5,000 until epoch 900, 0 at epoch 1,240). Replayed on the first
+  pilot's 10-epoch checks, the final rule passes validation in 124 of 144 runs (v2 rule:
+  108), losing none. It costs one validation pass per epoch. `--selection val_loss`
+  restores the v1/v2 rule; `Trainer`'s default stays `val_loss`, so the v1 goldens hold.
+  `tests/test_tuning.py` checks both.
+- **Invalidates:** nothing recorded changes, but the v1 and v2 results used `val_loss` and
+  so may undercount repairs (by how much is not measured; the pilot suggests mostly in
+  runs that end just short of 100%). Runs from now on default to `val_errors`; `run.json`
+  records `config.selection` (absent = `val_loss`). Launchers that resume a v2 experiment
+  must pass `--selection val_loss` or the experiment would mix the two rules. The tuning pilot is rerun with it
+  (`TuningPilot.stage = "pilot2"`).
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

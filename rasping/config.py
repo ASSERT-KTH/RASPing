@@ -178,6 +178,10 @@ class TrainConfig:
     early_stopping_min_delta: float = 1e-4
     val_every: int = 10  # validation accuracy is computed every `val_every` epochs
     grad_clip_norm: float = 1.0
+    # What early stopping and the returned parameters follow (F56): "val_errors" = the fewest
+    # wrong validation sequences, ties broken by validation loss (from Dec 21, 2026);
+    # "val_loss" = the lowest validation loss (v1, v2).
+    selection: str = "val_errors"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -234,7 +238,10 @@ class TuningPilot:
                smallest eps, then the smallest T) picks T = 100 with the v2 eps. It was
                (30, 1e-6), from F51's test-split table, until that calibration (Dec 20, 2026,
                before any pilot run).
-    starts     `starts`, seed `seed`, otherwise the v2 protocol (`TrainConfig`)
+    starts     `starts`, seed `seed`, otherwise the v2 protocol (`TrainConfig`), but each run
+               returns the parameters with the fewest validation errors (`selection`, F56)
+    stage      run directory `runs/tuning/<stage>/`. The first pilot ("pilot", Dec 21, 2026)
+               returned the lowest-validation-loss parameters; "pilot2" reruns it with F56.
 
     Its references (plus RaspBugs sort and hist) also run the controls calibration arm
     (`ControlsDesign`), which tests `on_level` against the other (T, eps) pairs.
@@ -248,6 +255,8 @@ class TuningPilot:
     on_level: tuple = (100.0, 1e-8)
     starts: tuple = ("compiled", "rescaled", "xavier")
     seed: int = 0
+    selection: str = "val_errors"
+    stage: str = "pilot2"
     calibration_extra: tuple = ("hist", "sort")
 
 

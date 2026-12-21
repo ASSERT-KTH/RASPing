@@ -20,7 +20,14 @@ from rasping.model import Model
 class EarlyStopping:
     """Stop when the monitored value has not improved by `min_delta` for `patience` checks.
 
-    Remembers the parameters (and step) of the best value seen.
+    Remembers the parameters (and step) of the best value seen. If `errors` is passed too
+    (mode "min"; F56), stopping and selection are separate:
+
+    - training goes on while either improves: fewer errors than ever, or a value lower by
+      `min_delta` than at its last such improvement (the rule without errors, so a run trains
+      at least as long as on the value alone);
+    - the remembered parameters are those with the fewest errors, the lowest value among
+      equal errors (`best_errors`, `best_value`).
     """
 
     def __init__(self, patience: int = 5, min_delta: float = 0.0, mode: str = "min"):
@@ -35,18 +42,36 @@ class EarlyStopping:
     def reset(self) -> None:
         self.counter = 0
         self.best_value = np.inf if self.mode == "min" else -np.inf
+        self.best_errors = np.inf
+        self.loss_ref = np.inf  # errors mode: the value at the last improvement by min_delta
         self.best_params = None
         self.best_step = None
         self.should_stop = False
 
-    def __call__(self, value: float, params=None, step: int | None = None) -> bool:
-        """Record `value`; return True if training should stop."""
-        if self.monitor_op(value + self.min_delta, self.best_value):
-            self.best_value = value
-            if params is not None:
-                self.best_params = params
-            if step is not None:
-                self.best_step = step
+    def _remember(self, value, params, step) -> None:
+        self.best_value = value
+        if params is not None:
+            self.best_params = params
+        if step is not None:
+            self.best_step = step
+
+    def __call__(self, value: float, params=None, step: int | None = None, errors: int | None = None) -> bool:
+        """Record `value` (and `errors`); return True if training should stop."""
+        if errors is None:
+            progress = self.monitor_op(value + self.min_delta, self.best_value)
+            if progress:
+                self._remember(value, params, step)
+        else:
+            if self.mode != "min":
+                raise ValueError("errors are only monitored in mode 'min'")
+            loss_progress = value + self.min_delta < self.loss_ref
+            if loss_progress:
+                self.loss_ref = value
+            progress = errors < self.best_errors or loss_progress
+            if errors < self.best_errors or (errors == self.best_errors and value < self.best_value):
+                self.best_errors = errors
+                self._remember(value, params, step)
+        if progress:
             self.counter = 0
         else:
             self.counter += 1
@@ -67,8 +92,8 @@ class TrainResult:
     train_accs: list = field(default_factory=list)  # per epoch, full train set
     val_losses: list = field(default_factory=list)  # per epoch
     val_accs: list = field(default_factory=list)  # every `val_every` epochs (epoch 0, 10, ...)
-    # test accuracy of the parameters early stopping would return at that point (best
-    # validation loss so far), at the same epochs as val_accs; only if X_test is given
+    # test accuracy of the parameters early stopping would return at that point (by `selection`:
+    # best validation loss, or fewest errors then loss; F56) at the val_accs epochs; needs X_test
     selected_test_accs: list = field(default_factory=list)
     stopped_early: bool = False
     diverged: bool = False  # training loss became non-finite; params are the best-validation ones (F52), else the last finite ones
@@ -115,13 +140,19 @@ class Trainer:
         seed: int = 0,
         adam_eps: float = 1e-8,
         val_loss_fn: Any = None,
+        selection: str = "val_loss",
     ):
         """`adam_eps` is Adam's epsilon (optax's default 1e-8 = the method). A larger one makes
         steps proportional to small gradients instead of about `lr` each (F51 control).
         `val_loss_fn` is the validation loss that early stopping and parameter selection
         monitor (default: `loss_fn`). Runs trained on a scaled loss monitor the unscaled one,
         so the stopping rule (an absolute `early_stopping_min_delta`) is the same in every
-        configuration (F55)."""
+        configuration (F55). `selection` is what early stopping and the returned parameters
+        follow: "val_loss" (v1, v2) or "val_errors" (the fewest wrong validation sequences,
+        ties broken by validation loss; F56)."""
+        if selection not in ("val_loss", "val_errors"):
+            raise ValueError(f"selection {selection} is unknown, should be 'val_loss' or 'val_errors'")
+        self.selection = selection
         self.model = model
         # Own stream: `seed` also seeds subsampling and re-initialisation in rasping.repair.
         self._rng = np.random.default_rng([seed, 1])
@@ -206,12 +237,18 @@ class Trainer:
                 val_loss = self._val_loss(self.state.params)
                 res.val_losses.append(val_loss)
                 log["val_loss"] = val_loss
+                val_acc = None
                 if self.val_every and epoch % self.val_every == 0:
                     val_acc = self.model.accuracy(self.X_val, self.Y_val, self.state.params)
                     res.val_accs.append(val_acc)
                     log["val_accuracy"] = val_acc
                 if self.early_stopper is not None:
-                    stop = self.early_stopper(val_loss, self.state.params, int(self.state.step))
+                    errors = None
+                    if self.selection == "val_errors":
+                        if val_acc is None:
+                            val_acc = self.model.accuracy(self.X_val, self.Y_val, self.state.params)
+                        errors = int(round((1 - float(val_acc)) * len(self.X_val)))
+                    stop = self.early_stopper(val_loss, self.state.params, int(self.state.step), errors)
                 if self.val_every and epoch % self.val_every == 0 and self.X_test is not None:
                     es = self.early_stopper
                     selected = es.best_params if es is not None and es.best_params is not None \
