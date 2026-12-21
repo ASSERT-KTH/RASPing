@@ -57,6 +57,17 @@ def choice(version, runs):
     print(c.to_markdown(index=False))
     for r in c[c["chosen"]].itertuples():
         print(f"chosen: {r.init} lr={r.learning_rate:g}")
+    top = max(TUNING.learning_rates)
+    at_top = sorted(c[c["chosen"] & (c["learning_rate"] == top)]["init"])
+    nxt = tuning.next_extension(c)
+    if nxt is not None:
+        print(f"\nEdge rule (F58): {at_top} chose the largest rate {top:g}; add lr {nxt:g} to "
+              "TuningDesign.learning_rates for every start and run it before choosing.")
+    elif at_top:
+        print(f"\nEdge rule (F58): {at_top} chose the largest rate {top:g} and no extension is "
+              "left; the choice stands, at the edge.")
+    else:
+        print("\nEdge rule (F58): no start chose the largest rate; the search is done.")
     rows = [[r.init, f"{r.learning_rate:g}", r.runs, r.val_100, r.val_99, f"{r.median_epochs:.0f}",
              r.test_100, r.test_99, "yes" if r.chosen else ""] for r in c.itertuples()]
     tables.write_table(version, "tuning_choice.tex", tables.latex_table(

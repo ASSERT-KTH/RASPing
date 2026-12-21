@@ -265,7 +265,8 @@ TUNING_PILOT = TuningPilot()
 
 @dataclass(frozen=True)
 class TuningDesign:
-    """Pre-registered hyperparameter tuning of the repair starts (Dec 21, 2026; F57).
+    """Pre-registered hyperparameter tuning of the repair starts (Dec 21, 2026; F57; amended
+    Dec 22, 2026, F58).
 
     Registered after the pilots (`TuningPilot`) and before any run of it. Tunes each start
     separately so that comparing starts does not favour the one the v2 defaults suit:
@@ -276,22 +277,31 @@ class TuningDesign:
                `logit_scale`, `adam_eps` (the v2 values). The pilot found no gain from T = 100
                once runs return their fewest-error parameters (F56), at ~5x the cost (F57).
     runs       starts `starts` x grid x tuning mutants, one run each at seed `seed`, otherwise
-               `TrainConfig` (selection `selection`): 1,044 runs in `runs/tuning/<stage>/`.
-    choice     made only once all 1,044 runs exist (a run that fails is rerun unchanged), and
-               only if every run used the same other training settings. Per start, the
-               learning rate with (1) the most mutants whose returned parameters get every
-               validation sequence right (`returned_val_errors == 0`), then (2) the most whose
-               returned parameters have validation accuracy >= 0.99, then (3) the lowest
-               median over its 116 runs of epochs run (`n_epochs`, patience included), then
-               (4) the smallest learning rate. Validation only: test accuracy is never used.
-               The grid is not extended if the choice is at its edge.
+               `TrainConfig` (selection `selection`), in `runs/tuning/<stage>/`.
+    choice     made only once every run of the grid exists (a run that fails is rerun
+               unchanged), and only if every run used the same other training settings. Per
+               start, the learning rate with (1) the most mutants whose returned parameters
+               get every validation sequence right (`returned_val_errors == 0`), then (2) the
+               most whose returned parameters have validation accuracy >= 0.99, then (3) the
+               lowest median over its 116 runs of epochs run (`n_epochs`, patience included),
+               then (4) the smallest learning rate. Validation only: test accuracy is never
+               used.
+    edges      (amended, F58) registered first as "the grid is not extended". The first grid
+               (3e-5, 1e-4, 3e-4) chose 3e-4, its largest rate, for every start, so it was
+               extended after that result by 1e-3 and 3e-3. From then on: while the choice of
+               any start is the grid's largest rate, the next rate of `extension_rates` is
+               added for every start, in order; the search stops when no start's choice is the
+               largest rate, or when `extension_rates` is used up (then the choice stands and
+               is reported as at the edge). The smallest rate is never extended: 3e-5 was
+               below 1e-4 on (1) for every start.
     evaluation each start repairs with its chosen learning rate; every other setting as above,
                seeds `V2_SEEDS`. TracrBench results exclude the tuning mutants; RaspBugs and
                InterpBench (no mutant used in tuning) test whether the choice transfers.
     """
 
     salt: str = TUNING_PILOT.salt
-    learning_rates: tuple = (3e-5, 1e-4, 3e-4)
+    learning_rates: tuple = (3e-5, 1e-4, 3e-4, 1e-3, 3e-3)
+    extension_rates: tuple = (1e-2, 3e-2)
     logit_scale: float = 1.0
     adam_eps: float = 1e-8
     starts: tuple = ("compiled", "rescaled", "xavier")

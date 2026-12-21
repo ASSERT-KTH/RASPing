@@ -187,3 +187,12 @@ def choose_learning_rates(runs, design: TuningDesign = TUNING):
                             ascending=[True, False, False, True, True])
     out["chosen"] = out.index.isin(order.groupby("init").head(1).index)
     return out
+
+
+def next_extension(choice, design: TuningDesign = TUNING) -> float | None:
+    """The amended edge rule (`TuningDesign`, F58): the next rate of `extension_rates` to add
+    if any start's chosen rate is the grid's largest, else None (also when none is left)."""
+    top = max(design.learning_rates)
+    if not (choice["chosen"] & (abs(choice["learning_rate"] - top) <= 1e-12 * top)).any():
+        return None
+    return next((lr for lr in design.extension_rates if lr > top), None)

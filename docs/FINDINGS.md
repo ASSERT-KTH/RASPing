@@ -804,6 +804,11 @@ weights and training numerics (`tests/test_golden.py`).
   power every 30 s to `submitit_logs/power/<job>.csv`. Launchers interleave programs so a
   queue mixes memory sizes and run lengths. Packing does not change what a run computes;
   runs are not bit-reproducible on GPU anyway (F39).
+- **Limit (tuning, Dec 21, 2026; array 18800604):** 8 at a time does not fit every program on
+  a 40 GB A100 (thin node). 22 of 1,044 runs died with `RESOURCE_EXHAUSTED`, all on programs
+  with long sequences (swap_*, sum_with_next, sorting, set_to_median, element_divide,
+  halve_second_half, sum_of_last_two), in 9 of 66 jobs. A failed run writes no `run.json`, so
+  nothing wrong was recorded; they were rerun unchanged at 4 at a time (array 18802792).
 - **Invalidates:** nothing.
 
 ### F55 — Early stopping on a scaled loss with an absolute threshold never saw an improvement — `fixed`
@@ -866,6 +871,23 @@ weights and training numerics (`tests/test_golden.py`).
   starts x 3 learning rates = 1,044 runs. Its choice rule is fixed in the docstring and in
   `tuning.choose_learning_rates` (validation only, `tests/test_tuning.py`).
 - **Invalidates:** nothing. The pilots are exploratory and their mutants are tuning mutants.
+
+### F58 — The tuning chose the largest learning rate for every start; the grid is extended — `deviation`
+- **Evidence (tuning, Dec 21, 2026; arrays 18800604 and 18802792, 1,044 runs, 59 GPU-h):**
+  tuning mutants (of 116) whose returned parameters get every validation sequence right,
+  per lr 3e-5 / 1e-4 / 3e-4: compiled 84 / 91 / 101, rescaled 108 / 111 / 114, xavier
+  113 / 116 / 116 (xavier's tie broken by median epochs, 525 vs 552). The registered rule
+  (`TuningDesign`, F57) chose 3e-4 for every start: the grid's largest rate, so for compiled
+  at least the best rate may lie above it.
+- **Deviation:** the registration said the grid is not extended. After seeing this result
+  (validation only; no evaluation run exists), we extend it by 1e-3 and 3e-3 for every start,
+  and register an edge rule before running them: while any start's choice is the largest
+  rate, add the next of 1e-2, 3e-2 for every start; stop when no choice is at the top or the
+  extensions are used up (`TuningDesign` docstring, `tuning.next_extension`). The choice rule
+  itself is unchanged. The lower edge is not extended: 3e-5 was below 1e-4 for every start.
+- **Consequence:** the reported choice is made with knowledge of the first grid's validation
+  results; the paper must say so. Evaluation mutants remain untouched.
+- **Invalidates:** nothing (the 1,044 runs are reused unchanged).
 
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float

@@ -6,7 +6,7 @@ One run per (mutant, start, config) at the design's seed, writing
 Adam eps; `tuning.Config.settings`). Finished runs are skipped.
 The calibration of the same programs' references runs through the controls launcher:
 
-    python experiments/tuning/launch.py --dry-run --pack 8               # tuning (1,044 runs)
+    python experiments/tuning/launch.py --dry-run --pack 8               # tuning (116 mutants x 3 starts x grid)
     python experiments/tuning/launch.py --design pilot --dry-run [--pack 7]
     python experiments/controls/launch.py --arm calibration $(python experiments/tuning/launch.py --calibration-programs) --pack 7
     python -m rasping.results collect tuning --version v2

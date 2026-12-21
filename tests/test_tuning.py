@@ -1,6 +1,7 @@
 """Tuning pilot (`config.TuningPilot`): selection by hash, configs, analysis; the trainer's
 cap behaviour (F52), returned validation fields (F53) and packed jobs."""
 
+import dataclasses
 import json
 import time
 
@@ -294,7 +295,8 @@ def test_tuning_design_commands(tmp_path, monkeypatch):
     mod = _tuning_launcher()
     monkeypatch.setattr(mod, "RUNS_DIR", tmp_path)
     cmds, n, n_mutants = mod.commands()
-    assert n_mutants == 116 and n == len(cmds) == 116 * 3 * 3 == 1044
+    n_runs = 116 * 3 * len(TUNING.learning_rates)
+    assert n_mutants == 116 and n == len(cmds) == n_runs
     assert TUNING.salt == TUNING_PILOT.salt and TUNING.stage not in ("pilot", TUNING_PILOT.stage)
     assert TrainConfig.learning_rate in TUNING.learning_rates
     arg = lambda c, k: c[c.index(k) + 1]
@@ -304,14 +306,14 @@ def test_tuning_design_commands(tmp_path, monkeypatch):
     assert {arg(c, "--selection") for c in cmds} == {"val_errors"}
     assert {arg(c, "--init") for c in cmds} == set(TUNING.starts)
     outs = [arg(c, "--out") for c in cmds]
-    assert len(set(outs)) == 1044 and all(f"/tuning/{TUNING.stage}/" in o for o in outs)
+    assert len(set(outs)) == n_runs and all(f"/tuning/{TUNING.stage}/" in o for o in outs)
     # the first packed queue (16 commands) mixes programs
     jobs = {m.job_id: m.program for m in tuning.all_tuning_mutants()}
     assert len({jobs[arg(c, "--job-id")] for c in cmds[:16]}) == 8
     first = tmp_path.joinpath(*outs[0].split(str(tmp_path) + "/")[1].split("/"))
     first.mkdir(parents=True)
     (first / "run.json").write_text("{}")
-    assert len(mod.commands()[0]) == 1043
+    assert len(mod.commands()[0]) == n_runs - 1
 
 
 def _choice_runs(scores):
@@ -328,8 +330,11 @@ def _choice_runs(scores):
     return pd.DataFrame(rows)
 
 
+THREE = dataclasses.replace(TUNING, learning_rates=TUNING.learning_rates[:3])
+
+
 def test_learning_rate_choice_follows_the_registered_order():
-    a, b, c = TUNING.learning_rates
+    a, b, c = THREE.learning_rates
     scores = {
         # compiled: most val_100 wins although it is slower and worse at 99%
         ("compiled", a): (90, 100, 900), ("compiled", b): (91, 92, 2000), ("compiled", c): (90, 116, 100),
@@ -338,19 +343,18 @@ def test_learning_rate_choice_follows_the_registered_order():
         # xavier: tied on both, epochs then the smallest lr decide
         ("xavier", a): (100, 110, 600), ("xavier", b): (100, 110, 500), ("xavier", c): (100, 110, 500),
     }
-    out = tuning.choose_learning_rates(_choice_runs(scores))
+    out = tuning.choose_learning_rates(_choice_runs(scores), THREE)
     chosen = dict(out[out["chosen"]][["init", "learning_rate"]].itertuples(index=False))
     assert chosen == {"compiled": b, "rescaled": b, "xavier": b}
     assert out["chosen"].sum() == 3
     # test accuracy never matters
     runs = _choice_runs(scores)
     runs.loc[(runs["init"] == "xavier") & (runs["cfg_learning_rate"] == c), "test_accuracy"] = 1.0
-    out2 = tuning.choose_learning_rates(runs)
+    out2 = tuning.choose_learning_rates(runs, THREE)
     assert out2["chosen"].tolist() == out["chosen"].tolist()
 
 
 def test_learning_rate_choice_needs_the_whole_grid():
-    a, b, c = TUNING.learning_rates
     scores = {(i, lr): (100, 100, 500) for i in TUNING.starts for lr in TUNING.learning_rates}
     runs = _choice_runs(scores)
     with pytest.raises(ValueError, match="expected one run"):
@@ -373,3 +377,23 @@ def test_learning_rate_choice_needs_the_whole_grid():
     with pytest.raises(ValueError, match="mixes training settings"):
         tuning.choose_learning_rates(mixed)
     tuning.choose_learning_rates(runs.assign(cfg_early_stopping_patience=500))
+
+
+
+def test_edge_rule_extends_until_the_choice_is_interior():
+    """F58: the grid grows by the next extension rate while a start's choice is its largest rate."""
+    grid = TUNING.learning_rates
+    scores = {(i, lr): (100, 100, 500) for i in TUNING.starts for lr in grid}
+    scores[("compiled", grid[-1])] = (110, 110, 500)  # compiled peaks at the largest rate
+    out = tuning.choose_learning_rates(_choice_runs(scores))
+    assert tuning.next_extension(out) == TUNING.extension_rates[0] > max(grid)
+    scores[("compiled", grid[-1])] = (100, 100, 500)  # every start peaks inside: done
+    scores[("compiled", grid[-2])] = (110, 110, 500)
+    assert tuning.next_extension(tuning.choose_learning_rates(_choice_runs(scores))) is None
+    # with the extensions used up, the choice stands at the edge
+    last = dataclasses.replace(TUNING, learning_rates=grid + TUNING.extension_rates)
+    scores = {(i, lr): (100, 100, 500) for i in TUNING.starts for lr in last.learning_rates}
+    scores[("xavier", last.learning_rates[-1])] = (116, 116, 500)
+    out = tuning.choose_learning_rates(_choice_runs(scores), last)
+    assert tuning.next_extension(out, last) is None
+    assert out[out["chosen"] & (out["init"] == "xavier")]["learning_rate"].item() == max(last.learning_rates)
