@@ -1,4 +1,4 @@
-"""Hyperparameter tuning of the repair starts (`config.TuningPilot`; F51).
+"""Hyperparameter tuning of the repair starts (`config.TuningDesign`, `config.TuningPilot`; F51, F57).
 
 Mutants and programs are chosen by hashes of their names, never by results, and the tuning
 mutants are disjoint from any evaluation set built from the rest of TracrBench.
@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from rasping import programs
 from rasping.benchmarks import TRACRBENCH, Mutant
-from rasping.config import THRESHOLDS, TUNING_PILOT, TrainConfig, TuningPilot
+from rasping.config import THRESHOLDS, TUNING, TUNING_PILOT, TrainConfig, TuningDesign, TuningPilot
 
 
 def rank(salt: str, key: str) -> str:
@@ -77,6 +77,22 @@ def configs(design: TuningPilot = TUNING_PILOT) -> list[Config]:
     return out
 
 
+def tuning_configs(design: TuningDesign = TUNING) -> list[Config]:
+    """The pre-registered grid: one config per learning rate, named by its settings."""
+    out = []
+    for lr in design.learning_rates:
+        c = Config("", lr, design.logit_scale, design.adam_eps)
+        out.append(Config(c.settings, lr, design.logit_scale, design.adam_eps))
+    return out
+
+
+def all_tuning_mutants(design: TuningDesign = TUNING) -> list[Mutant]:
+    """Every tuning mutant, by program name, each program's (order 1-2, order 3-5) pair together
+    (a 16-command packed queue holds 8 programs)."""
+    tm = tuning_mutants(design.salt)
+    return [m for p in sorted(tm) for m in tm[p]]
+
+
 # --------------------------------------------------------------------------- analysis
 
 
@@ -135,3 +151,39 @@ def calibration_survival(runs, val_curves, threshold: float = THRESHOLDS[0]):
         "test_100": g["test_accuracy"].apply(lambda s: int((s >= THRESHOLDS[1]).sum())),
         "median_epochs": g["n_epochs"].median(),
     }).reset_index()
+
+
+def choose_learning_rates(runs, design: TuningDesign = TUNING):
+    """The pre-registered choice (`TuningDesign`): per start and learning rate, mutants whose
+    returned parameters have 0 validation errors, have validation accuracy >= THRESHOLDS[0],
+    and median epochs; `chosen` marks the best per start by that order, then the smallest lr.
+    Only runs with the design's (logit scale, Adam eps) and selection count; a start whose grid
+    is incomplete (a missing learning rate or mutant) raises rather than choose early."""
+    import pandas as pd
+
+    df = runs[(runs["logit_scale"] == design.logit_scale) & (runs["adam_eps"] == design.adam_eps)
+              & (runs["cfg_selection"] == design.selection) & (runs["seed"] == design.seed)
+              & runs["init"].isin(design.starts)].copy()
+    fixed = [c for c in df.columns if c.startswith("cfg_") and c not in ("cfg_learning_rate", "cfg_selection")]
+    for col in fixed + ["n_train", "n_val"]:
+        if col in df and df[col].nunique(dropna=False) > 1:
+            raise ValueError(f"the grid mixes training settings: {col} = {sorted(df[col].astype(str).unique())}")
+    ids = {m.job_id for m in all_tuning_mutants(design)}
+    rows = []
+    for init in design.starts:
+        for lr in design.learning_rates:
+            r = df[(df["init"] == init) & (abs(df["cfg_learning_rate"] - lr) <= 1e-12 * lr)]
+            if set(r["job_id"]) != ids or len(r) != len(ids):
+                raise ValueError(f"{init} lr={lr:g}: {len(r)} runs of {r['job_id'].nunique()} mutants, "
+                                 f"expected one run of each of the {len(ids)} tuning mutants")
+            rows.append({"init": init, "learning_rate": lr, "runs": len(r),
+                         "val_100": int((r["returned_val_errors"] == 0).sum()),
+                         "val_99": int((r["returned_val_acc"] >= THRESHOLDS[0]).sum()),
+                         "median_epochs": float(r["n_epochs"].median()),
+                         "test_100": int((r["test_accuracy"] >= THRESHOLDS[1]).sum()),
+                         "test_99": int((r["test_accuracy"] >= THRESHOLDS[0]).sum())})
+    out = pd.DataFrame(rows)
+    order = out.sort_values(["init", "val_100", "val_99", "median_epochs", "learning_rate"],
+                            ascending=[True, False, False, True, True])
+    out["chosen"] = out.index.isin(order.groupby("init").head(1).index)
+    return out

@@ -1,8 +1,10 @@
-"""Tuning pilot tables: per start x config, and the reference calibration (`config.TuningPilot`).
+"""Tuning tables: the pre-registered learning-rate choice (`config.TuningDesign`, stage
+"full"), or a pilot's start x config table and the reference calibration (`config.TuningPilot`).
 
     python -m rasping.results collect tuning --version v2
     python -m rasping.results collect controls --version v2
-    python experiments/tuning/analyze.py --version v2
+    python experiments/tuning/analyze.py --version v2                  # the choice
+    python experiments/tuning/analyze.py --version v2 --stage pilot2   # a pilot
 
 The pilot is exploratory: its mutants are tuning mutants, never evaluation mutants.
 """
@@ -11,16 +13,19 @@ import click
 import pandas as pd
 
 from rasping import tables, tuning
-from rasping.config import TUNING_PILOT
+from rasping.config import TUNING, TUNING_PILOT
 from rasping.results import load_runs, results_dir
 
 
 @click.command()
 @click.option("--version", default="v2", show_default=True)
-@click.option("--stage", default=TUNING_PILOT.stage, show_default=True, help="runs/tuning/<stage>/")
+@click.option("--stage", default=TUNING.stage, show_default=True, help="runs/tuning/<stage>/")
 def main(version, stage):
     runs = load_runs(version, "tuning", with_mutant_info=False)
     runs = runs[runs["run_dir"].str.contains(f"/tuning/{stage}/")]
+    if stage == TUNING.stage:
+        choice(version, runs)
+        return
     sel = runs["cfg_selection"].fillna("val_loss").unique() if "cfg_selection" in runs else ["val_loss"]
     s = tuning.pilot_summary(runs)
     print(f"Tuning {stage}: {len(runs)} runs, {runs['job_id'].nunique()} mutants, selection {list(sel)}\n")
@@ -43,6 +48,20 @@ def main(version, stage):
                  f"{r.median_epochs:.0f}"] for r in cal.itertuples()]
         tables.write_table(version, "tuning_pilot_calibration.tex", tables.latex_table(
             ["T", "eps", "runs", "stay correct", r"test 100\%", "epochs"], rows))
+
+
+def choice(version, runs):
+    c = tuning.choose_learning_rates(runs)
+    print(f"Tuning ({TUNING.stage}): {len(runs)} runs, {runs['job_id'].nunique()} mutants. "
+          "The choice uses validation only; test columns are reported, never used.\n")
+    print(c.to_markdown(index=False))
+    for r in c[c["chosen"]].itertuples():
+        print(f"chosen: {r.init} lr={r.learning_rate:g}")
+    rows = [[r.init, f"{r.learning_rate:g}", r.runs, r.val_100, r.val_99, f"{r.median_epochs:.0f}",
+             r.test_100, r.test_99, "yes" if r.chosen else ""] for r in c.itertuples()]
+    tables.write_table(version, "tuning_choice.tex", tables.latex_table(
+        ["start", "lr", "mutants", r"val 100\%", r"val 99\%", "epochs", r"test 100\%", r"test 99\%", "chosen"],
+        rows))
 
 
 if __name__ == "__main__":

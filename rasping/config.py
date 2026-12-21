@@ -261,3 +261,43 @@ class TuningPilot:
 
 
 TUNING_PILOT = TuningPilot()
+
+
+@dataclass(frozen=True)
+class TuningDesign:
+    """Pre-registered hyperparameter tuning of the repair starts (Dec 21, 2026; F57).
+
+    Registered after the pilots (`TuningPilot`) and before any run of it. Tunes each start
+    separately so that comparing starts does not favour the one the v2 defaults suit:
+
+    mutants    all TracrBench tuning mutants (`tuning.tuning_mutants(salt)`: 2 per program,
+               116), the pilot's 8 included. They are excluded from every evaluation.
+    grid       learning rate in `learning_rates`; logit scale and Adam eps fixed at
+               `logit_scale`, `adam_eps` (the v2 values). The pilot found no gain from T = 100
+               once runs return their fewest-error parameters (F56), at ~5x the cost (F57).
+    runs       starts `starts` x grid x tuning mutants, one run each at seed `seed`, otherwise
+               `TrainConfig` (selection `selection`): 1,044 runs in `runs/tuning/<stage>/`.
+    choice     made only once all 1,044 runs exist (a run that fails is rerun unchanged), and
+               only if every run used the same other training settings. Per start, the
+               learning rate with (1) the most mutants whose returned parameters get every
+               validation sequence right (`returned_val_errors == 0`), then (2) the most whose
+               returned parameters have validation accuracy >= 0.99, then (3) the lowest
+               median over its 116 runs of epochs run (`n_epochs`, patience included), then
+               (4) the smallest learning rate. Validation only: test accuracy is never used.
+               The grid is not extended if the choice is at its edge.
+    evaluation each start repairs with its chosen learning rate; every other setting as above,
+               seeds `V2_SEEDS`. TracrBench results exclude the tuning mutants; RaspBugs and
+               InterpBench (no mutant used in tuning) test whether the choice transfers.
+    """
+
+    salt: str = TUNING_PILOT.salt
+    learning_rates: tuple = (3e-5, 1e-4, 3e-4)
+    logit_scale: float = 1.0
+    adam_eps: float = 1e-8
+    starts: tuple = ("compiled", "rescaled", "xavier")
+    seed: int = 0
+    selection: str = "val_errors"
+    stage: str = "full"
+
+
+TUNING = TuningDesign()

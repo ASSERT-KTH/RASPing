@@ -21,6 +21,7 @@ LAUNCHERS = [
     "experiments/controls/launch.py --arm calibration --program sort --pack 4",
     "experiments/tuning/launch.py",
     "experiments/tuning/launch.py --pack 8",
+    "experiments/tuning/launch.py --design pilot --pack 8",
 ]
 
 

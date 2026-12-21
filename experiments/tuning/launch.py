@@ -1,11 +1,13 @@
-"""Launch the tuning pilot (`config.TuningPilot`): pilot tuning mutants x starts x configs.
+"""Launch the pre-registered tuning (`config.TuningDesign`, default) or its pilot
+(`config.TuningPilot`, `--design pilot`): tuning mutants x starts x configs.
 
-One run per (mutant, start, config) at seed 0, writing
+One run per (mutant, start, config) at the design's seed, writing
 `runs/tuning/<stage>/<program>/<job_id>/<start>_<settings>_seed_<s>/` (settings: lr, logit scale,
 Adam eps; `tuning.Config.settings`). Finished runs are skipped.
 The calibration of the same programs' references runs through the controls launcher:
 
-    python experiments/tuning/launch.py --dry-run [--pack 7]
+    python experiments/tuning/launch.py --dry-run --pack 8               # tuning (1,044 runs)
+    python experiments/tuning/launch.py --design pilot --dry-run [--pack 7]
     python experiments/controls/launch.py --arm calibration $(python experiments/tuning/launch.py --calibration-programs) --pack 7
     python -m rasping.results collect tuning --version v2
 """
@@ -13,7 +15,7 @@ The calibration of the same programs' references runs through the controls launc
 import click
 
 from rasping import cluster, tuning
-from rasping.config import RUNS_DIR, TUNING_PILOT
+from rasping.config import RUNS_DIR, TUNING, TUNING_PILOT
 
 
 def run_dir(program: str, job_id: str, start: str, config: tuning.Config, seed: int,
@@ -21,36 +23,40 @@ def run_dir(program: str, job_id: str, start: str, config: tuning.Config, seed: 
     return RUNS_DIR / "tuning" / stage / program / job_id / f"{start}_{config.settings}_seed_{seed}"
 
 
-def commands() -> list[list[str]]:
-    d = TUNING_PILOT
+def commands(design: str = "tuning") -> tuple[list[list[str]], int, int]:
+    """Commands of unfinished runs, the design's run count and its mutant count."""
+    d = TUNING if design == "tuning" else TUNING_PILOT
+    configs = tuning.tuning_configs(d) if design == "tuning" else tuning.configs(d)
+    mutants = tuning.all_tuning_mutants(d) if design == "tuning" else tuning.pilot_mutants(d)
     out = []
-    # Configs and starts outer, mutants inner: a packed job's queue mixes programs, so neither
-    # its memory nor its run lengths pile up on one program.
-    for c in tuning.configs(d):
+    # Configs and starts outer, mutants inner: a packed job's queue mixes programs (8 per
+    # 16-command queue in the tuning), so neither its memory nor its run lengths pile up on one.
+    for c in configs:
         for start in d.starts:
-            for m in tuning.pilot_mutants(d):
-                out_dir = run_dir(m.program, m.job_id, start, c, d.seed)
+            for m in mutants:
+                out_dir = run_dir(m.program, m.job_id, start, c, d.seed, d.stage)
                 if not (out_dir / "run.json").exists():
                     out.append(["python", "-m", "rasping.repair", "--job-id", m.job_id, "--out", str(out_dir),
                                 "--init", start, "--seed", str(d.seed), "--selection", d.selection,
                                 *c.args()])
-    return out
+    return out, len(configs) * len(d.starts) * len(mutants), len(mutants)
 
 
 @click.command()
 @click.option("--calibration-programs", is_flag=True,
               help="Print `--program <name>` for the calibration arm of the controls launcher, and exit")
+@click.option("--design", type=click.Choice(["tuning", "pilot"]), default="tuning", show_default=True,
+              help="tuning: config.TuningDesign (pre-registered); pilot: config.TuningPilot")
 @click.option("--timeout-hours", type=float, default=24, show_default=True)
 @cluster.add_cli_options
-def main(calibration_programs, timeout_hours, **cli):
+def main(calibration_programs, design, timeout_hours, **cli):
     if calibration_programs:
         names = tuning.pilot_programs() + list(TUNING_PILOT.calibration_extra)
         print(" ".join(f"--program {p}" for p in names))
         return
-    cmds = commands()
-    n = len(tuning.pilot_mutants()) * len(TUNING_PILOT.starts) * len(tuning.configs())
-    print(f"pilot: {len(tuning.pilot_mutants())} mutants x {len(TUNING_PILOT.starts)} starts x "
-          f"{len(tuning.configs())} configs = {n} runs; {n - len(cmds)} done, {len(cmds)} to submit")
+    cmds, n, n_mutants = commands(design)
+    stage = (TUNING if design == "tuning" else TUNING_PILOT).stage
+    print(f"{design} ({stage}): {n_mutants} mutants, {n} runs; {n - len(cmds)} done, {len(cmds)} to submit")
     cluster.submit_from_cli(cmds, "tuning", timeout_min=int(timeout_hours * 60), **cli)
 
 

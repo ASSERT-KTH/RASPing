@@ -843,6 +843,30 @@ weights and training numerics (`tests/test_golden.py`).
   must pass `--selection val_loss` or the experiment would mix the two rules. The tuning pilot is rerun with it
   (`TuningPilot.stage = "pilot2"`).
 
+### F57 — The scaled loss (T = 100) does not help once runs return their fewest-error parameters — `decision`
+- **Evidence (pilot2, Dec 21, 2026; array 18792093, 144 runs, 18.5 GPU-h):** the pilot rerun with
+  F56 selection. Of 8 tuning mutants per cell, returned parameters with 100% validation
+  accuracy, per lr 3e-5 / 1e-4 / 3e-4:
+
+  | start | T = 1 (eps 1e-8) | T = 100 (eps 1e-8) |
+  |---|---|---|
+  | compiled | 7 / 7 / 7 | 7 / 8 / 6 |
+  | rescaled | 8 / 8 / 8 | 7 / 7 / 7 |
+  | xavier | 7 / 8 / 8 | 6 / 6 / 7 |
+  | all | 68 / 72 | 61 / 72 |
+
+  T = 100 took ~5x the run time (72 vs 14 run-hours; median epochs 1,750-10,000 vs 540-680)
+  and 19 of 24 xavier runs at T = 100 reached the 10k-epoch cap. No run with 100% validation
+  accuracy was below 99% on test. The first pilot (`val_loss` selection) passed 108 of 144.
+  F51 still holds (training moves a correct program), but with F56 selection a compiled start
+  at T = 1 returns its correct parameters anyway (21 of 24), so the scaled loss is not needed
+  to keep them. With 8 mutants, differences of 1-2 per cell are noise.
+- **Decision:** the tuning (`config.TuningDesign`, registered in this commit, before any of its
+  runs) tunes only the learning rate per start, at T = 1 and eps 1e-8: 116 tuning mutants x 3
+  starts x 3 learning rates = 1,044 runs. Its choice rule is fixed in the docstring and in
+  `tuning.choose_learning_rates` (validation only, `tests/test_tuning.py`).
+- **Invalidates:** nothing. The pilots are exploratory and their mutants are tuning mutants.
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

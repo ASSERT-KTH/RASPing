@@ -10,7 +10,7 @@ import pytest
 
 from rasping import cluster, data, tuning
 from rasping.benchmarks import TRACRBENCH
-from rasping.config import TUNING_PILOT, TrainConfig
+from rasping.config import THRESHOLDS, TUNING, TUNING_PILOT, TrainConfig
 from rasping.losses import cross_entropy_loss
 from rasping.model import compile_program
 from rasping.train import Trainer
@@ -246,7 +246,7 @@ def test_pilot2_commands_and_collect_keys(tmp_path):
     spec = importlib.util.spec_from_file_location("tuning_launch", REPO_ROOT / "experiments/tuning/launch.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    for c in mod.commands():
+    for c in mod.commands("pilot")[0]:
         assert c[c.index("--selection") + 1] == TUNING_PILOT.selection == "val_errors"
         assert f"/tuning/{TUNING_PILOT.stage}/" in c[c.index("--out") + 1]
     for sel in (None, "val_errors"):
@@ -275,3 +275,101 @@ def test_errors_mode_never_stops_before_the_loss_rule():
         stop_old = next((k for k, v in enumerate(losses) if old(v)), 300)
         stop_new = next((k for k, (v, e) in enumerate(zip(losses, errors)) if new(v, errors=int(e))), 300)
         assert stop_new >= stop_old
+
+
+def _tuning_launcher():
+    import importlib.util
+
+    from rasping.config import REPO_ROOT
+
+    spec = importlib.util.spec_from_file_location("tuning_launch", REPO_ROOT / "experiments/tuning/launch.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_tuning_design_commands(tmp_path, monkeypatch):
+    """F57: the pre-registered grid is every tuning mutant x start x learning rate at T=1, eps
+    1e-8, with F56 selection, in its own stage; finished runs are skipped."""
+    mod = _tuning_launcher()
+    monkeypatch.setattr(mod, "RUNS_DIR", tmp_path)
+    cmds, n, n_mutants = mod.commands()
+    assert n_mutants == 116 and n == len(cmds) == 116 * 3 * 3 == 1044
+    assert TUNING.salt == TUNING_PILOT.salt and TUNING.stage not in ("pilot", TUNING_PILOT.stage)
+    assert TrainConfig.learning_rate in TUNING.learning_rates
+    arg = lambda c, k: c[c.index(k) + 1]
+    assert {arg(c, "--job-id") for c in cmds} == {m.job_id for m in tuning.all_tuning_mutants()}
+    assert {(arg(c, "--learning-rate"), arg(c, "--logit-scale"), arg(c, "--adam-eps")) for c in cmds} == {
+        (f"{lr:g}", "1", "1e-08") for lr in TUNING.learning_rates}
+    assert {arg(c, "--selection") for c in cmds} == {"val_errors"}
+    assert {arg(c, "--init") for c in cmds} == set(TUNING.starts)
+    outs = [arg(c, "--out") for c in cmds]
+    assert len(set(outs)) == 1044 and all(f"/tuning/{TUNING.stage}/" in o for o in outs)
+    # the first packed queue (16 commands) mixes programs
+    jobs = {m.job_id: m.program for m in tuning.all_tuning_mutants()}
+    assert len({jobs[arg(c, "--job-id")] for c in cmds[:16]}) == 8
+    first = tmp_path.joinpath(*outs[0].split(str(tmp_path) + "/")[1].split("/"))
+    first.mkdir(parents=True)
+    (first / "run.json").write_text("{}")
+    assert len(mod.commands()[0]) == 1043
+
+
+def _choice_runs(scores):
+    """Fake collected runs: scores[(init, lr)] = (val_100, val_99, epochs) over the tuning mutants."""
+    ids = [m.job_id for m in tuning.all_tuning_mutants()]
+    rows = []
+    for (init, lr), (v100, v99, ep) in scores.items():
+        for i, j in enumerate(ids):
+            acc = 1.0 if i < v100 else (THRESHOLDS[0] if i < v99 else 0.5)
+            rows.append({"job_id": j, "init": init, "seed": TUNING.seed, "cfg_learning_rate": lr,
+                         "logit_scale": 1.0, "adam_eps": 1e-8, "cfg_selection": "val_errors",
+                         "returned_val_acc": acc, "returned_val_errors": 0 if acc == 1.0 else 3,
+                         "n_epochs": ep, "test_accuracy": 0.0})
+    return pd.DataFrame(rows)
+
+
+def test_learning_rate_choice_follows_the_registered_order():
+    a, b, c = TUNING.learning_rates
+    scores = {
+        # compiled: most val_100 wins although it is slower and worse at 99%
+        ("compiled", a): (90, 100, 900), ("compiled", b): (91, 92, 2000), ("compiled", c): (90, 116, 100),
+        # rescaled: val_100 tied, val_99 decides
+        ("rescaled", a): (100, 101, 100), ("rescaled", b): (100, 110, 900), ("rescaled", c): (100, 105, 100),
+        # xavier: tied on both, epochs then the smallest lr decide
+        ("xavier", a): (100, 110, 600), ("xavier", b): (100, 110, 500), ("xavier", c): (100, 110, 500),
+    }
+    out = tuning.choose_learning_rates(_choice_runs(scores))
+    chosen = dict(out[out["chosen"]][["init", "learning_rate"]].itertuples(index=False))
+    assert chosen == {"compiled": b, "rescaled": b, "xavier": b}
+    assert out["chosen"].sum() == 3
+    # test accuracy never matters
+    runs = _choice_runs(scores)
+    runs.loc[(runs["init"] == "xavier") & (runs["cfg_learning_rate"] == c), "test_accuracy"] = 1.0
+    out2 = tuning.choose_learning_rates(runs)
+    assert out2["chosen"].tolist() == out["chosen"].tolist()
+
+
+def test_learning_rate_choice_needs_the_whole_grid():
+    a, b, c = TUNING.learning_rates
+    scores = {(i, lr): (100, 100, 500) for i in TUNING.starts for lr in TUNING.learning_rates}
+    runs = _choice_runs(scores)
+    with pytest.raises(ValueError, match="expected one run"):
+        tuning.choose_learning_rates(runs.iloc[1:])
+    # runs of other settings (a pilot's T=100, val_loss selection) are ignored, not counted
+    extra = runs.copy()
+    extra["logit_scale"] = 100.0
+    other = runs.copy()
+    other["cfg_selection"] = np.nan
+    out = tuning.choose_learning_rates(pd.concat([runs, extra, other]))
+    assert (out["runs"] == 116).all()
+    # a run of another mutant in place of a tuning mutant
+    swapped = runs.copy()
+    swapped.loc[0, "job_id"] = "not-a-tuning-mutant"
+    with pytest.raises(ValueError, match="expected one run"):
+        tuning.choose_learning_rates(swapped)
+    # runs with other training defaults (e.g. a changed patience) in the grid
+    mixed = runs.assign(cfg_early_stopping_patience=500)
+    mixed.loc[0, "cfg_early_stopping_patience"] = 50
+    with pytest.raises(ValueError, match="mixes training settings"):
+        tuning.choose_learning_rates(mixed)
+    tuning.choose_learning_rates(runs.assign(cfg_early_stopping_patience=500))
