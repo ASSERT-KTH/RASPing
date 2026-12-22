@@ -947,6 +947,30 @@ weights and training numerics (`tests/test_golden.py`).
   run is wrong; runs of mutants that left a benchmark are no longer reported.
   `results/v1_tmlr` is frozen and unaffected (its own mutant table).
 
+### F60 — The GP baseline ran with untuned v1 settings while GBPR is tuned — `fixed` (design)
+- **Evidence (tuning soundness audit, Dec 22, 2026):** GBPR's starts each get a learning rate
+  chosen on the 116 tuning mutants (F57, F58), but GP ran with the v1 population 16 and
+  tournament 3, never tuned on any mutant, so a GBPR-vs-GP comparison would favour GBPR.
+- **Design (decided Dec 22, 2026, by the user; registered before any run,
+  `config.GPTuningDesign`):** GP is tuned on the same 116 tuning mutants: population size
+  (8, 16, 32, 64, 128) x tournament size (2, 3, 5), budget 5,000 programs, seed 0, one run
+  each (1,740 CPU runs, `experiments/gp_tuning/`). GP never sees the validation split, so
+  each run records `val_acc`, the validation accuracy of the program it returns
+  (`experiments/symbolic_baselines/run.py`, after the search). Choice (validation only):
+  most `val_acc == 1`, then most `val_acc >= 0.99`, then the lowest median programs
+  generated, then the v1 setting, then the smallest population and tournament
+  (`tuning.choose_gp`); a validation evaluation that was killed or timed out is rerun, and
+  a run with no program counts as not repaired. Edges, one per round: a choice at the
+  smallest population adds 4, else one at the largest tournament adds 8
+  (`tuning.next_gp_extension`). 128 is the upper population edge: generation 0 tries up to
+  20 x population mutants of the mutant (2,560 of 5,000 programs at 128), so larger
+  populations could spend the budget before evolving on mutants with few neighbours.
+- **Review (before launch):** `run.py` crashed on a GP `failed_to_initialize` result (no
+  `best_source`) and wrote no record; it now writes the record with `val_error`
+  "no_program". The launcher defaults to the CPU partition. The
+  evaluation runs GP with the chosen setting on the same evaluation mutants as GBPR.
+- **Invalidates:** nothing yet; GBPR-vs-GP comparisons built on the untuned v2 GP runs.
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

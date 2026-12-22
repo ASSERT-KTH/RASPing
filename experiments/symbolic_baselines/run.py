@@ -23,7 +23,8 @@ import click
 
 from rasping.benchmarks import get_mutant
 from rasping.baselines import METHODS, bfs, gp, run_dir
-from rasping.config import DATA_DIR, RUNS_DIR
+from rasping.baselines.common import CandidateError, evaluate_source, load_splits
+from rasping.config import DATA_DIR, MAX_LEN, RUNS_DIR
 
 
 @click.command()
@@ -43,10 +44,12 @@ from rasping.config import DATA_DIR, RUNS_DIR
 @click.option("--log-every", type=int, default=None, help="Progress log interval [GP 25, BFS 50]")
 @click.option("--data-dir", type=click.Path(path_type=Path), default=DATA_DIR, show_default=True)
 @click.option("--runs-dir", type=click.Path(path_type=Path), default=RUNS_DIR, show_default=True)
+@click.option("--out", type=click.Path(path_type=Path), default=None,
+              help="Write the record here [default: <runs-dir>/<experiment>/<method>_budget<B>/<job_id>.json]")
 @click.option("--log-level", default="INFO", show_default=True,
               type=click.Choice(["DEBUG", "INFO", "WARNING", "ERROR"]))
 def main(method, job_id, budget, population_size, tournament_k, seed, max_depth, eval_timeout,
-         log_every, data_dir, runs_dir, log_level):
+         log_every, data_dir, runs_dir, out, log_level):
     logging.basicConfig(level=getattr(logging, log_level),
                         format="[%(asctime)s] %(levelname)s %(name)s: %(message)s")
     mutant = get_mutant(job_id)
@@ -60,7 +63,18 @@ def main(method, job_id, budget, population_size, tournament_k, seed, max_depth,
             mutant, data_dir, max_depth=max_depth, budget=budget, eval_timeout=eval_timeout,
             log_every=50 if log_every is None else log_every)
 
-    out = run_dir(method, budget, runs_dir, mutant.benchmark) / f"{job_id}.json"
+    # Validation accuracy of the returned program, for tuning (GPTuningDesign); the search
+    # never sees the validation split.
+    if result.get("best_source") is None:  # GP failed_to_initialize: no program to evaluate
+        result["val_acc"], result["val_error"] = None, "no_program"
+    else:
+        _train, val, _test = load_splits(mutant.program, data_dir)
+        try:
+            result["val_acc"] = evaluate_source(result["best_source"], mutant.program, MAX_LEN, val,
+                                                timeout=eval_timeout)
+        except CandidateError as e:
+            result["val_acc"], result["val_error"] = None, e.kind
+    out = out or run_dir(method, budget, runs_dir, mutant.benchmark) / f"{job_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(result))

@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 from rasping import programs
 from rasping.benchmarks import TRACRBENCH, Mutant
-from rasping.config import THRESHOLDS, TUNING, TUNING_PILOT, TrainConfig, TuningDesign, TuningPilot
+from rasping.config import (GP_TUNING, THRESHOLDS, TUNING, TUNING_PILOT, GPTuningDesign, TrainConfig,
+                            TuningDesign, TuningPilot)
 
 
 def rank(salt: str, key: str) -> str:
@@ -219,3 +220,76 @@ def next_extension(choice, design: TuningDesign = TUNING) -> float | None:
     if not (choice["chosen"] & (abs(choice["learning_rate"] - top) <= 1e-12 * top)).any():
         return None
     return next((lr for lr in design.extension_rates if lr > top), None)
+
+
+# --------------------------------------------------------------------------- GP baseline
+
+
+def gp_configs(design: GPTuningDesign = GP_TUNING) -> list[tuple[int, int]]:
+    """The GP grid: (population size, tournament size) pairs."""
+    return [(p, k) for p in design.population_sizes for k in design.tournament_ks]
+
+
+def gp_run_name(population_size: int, tournament_k: int, design: GPTuningDesign = GP_TUNING) -> str:
+    return f"gp_pop{population_size}_k{tournament_k}_budget{design.budget}_seed{design.seed}"
+
+
+def choose_gp(runs, design: GPTuningDesign = GP_TUNING):
+    """The pre-registered GP choice (`GPTuningDesign`): per (population, tournament), mutants
+    whose returned program has validation accuracy 1 and >= THRESHOLDS[0], and the median
+    programs generated; `chosen` marks the best by that order, then the v1 setting, then the
+    smallest population, then the smallest tournament. `runs` has one row per record (`job_id`,
+    `population_size`, `tournament_k`, `budget`, `seed`, `eval_timeout`, `val_acc`,
+    `num_programs`, `test_acc`, `num_killed`). Raises if the grid is incomplete or a run had a
+    worker killed (F37: rerun it with more memory) or a validation evaluation killed or timed
+    out; a returned program that fails to build on validation, or no program at all
+    (`val_error` "error" or "no_program"), counts as not repaired."""
+    import pandas as pd
+
+    df = runs[(runs["budget"] == design.budget) & (runs["seed"] == design.seed)
+              & (runs["eval_timeout"] == design.eval_timeout)].copy()
+    ids = {m.job_id for m in all_tuning_mutants()}
+    df = df[df["job_id"].isin(ids)]  # runs of other mutants do not count
+    if "num_killed" in df and (df["num_killed"].fillna(0) > 0).any():
+        bad = df.loc[df["num_killed"].fillna(0) > 0, ["job_id", "population_size", "tournament_k"]]
+        raise ValueError(f"{len(bad)} runs had workers killed (F37); rerun them with more memory:\n{bad}")
+    # A validation evaluation killed (F37) or timed out says nothing about the program: rerun.
+    if "val_error" in df and df["val_error"].isin(["killed", "timeout"]).any():
+        bad = df.loc[df["val_error"].isin(["killed", "timeout"]), ["job_id", "population_size", "tournament_k", "val_error"]]
+        raise ValueError(f"{len(bad)} runs' validation evaluation was killed or timed out; delete and rerun them:\n{bad}")
+    rows = []
+    for p, k in gp_configs(design):
+        r = df[(df["population_size"] == p) & (df["tournament_k"] == k)]
+        if set(r["job_id"]) != ids or len(r) != len(ids):
+            raise ValueError(f"pop={p} k={k}: {len(r)} runs of {r['job_id'].nunique()} mutants, "
+                             f"expected one run of each of the {len(ids)} tuning mutants")
+        val = r["val_acc"].astype(float).fillna(-1.0)  # no validation accuracy: not repaired
+        rows.append({"population_size": p, "tournament_k": k, "runs": len(r),
+                     "val_100": int((val >= THRESHOLDS[1]).sum()),
+                     "val_99": int((val >= THRESHOLDS[0]).sum()),
+                     "median_programs": float(r["num_programs"].median()),
+                     "test_100": int((r["test_acc"] >= THRESHOLDS[1]).sum()),
+                     "test_99": int((r["test_acc"] >= THRESHOLDS[0]).sum())})
+    out = pd.DataFrame(rows)
+    out["not_v1"] = [(p, k) != tuple(design.v1_setting) for p, k in zip(out["population_size"], out["tournament_k"])]
+    order = out.sort_values(["val_100", "val_99", "median_programs", "not_v1", "population_size", "tournament_k"],
+                            ascending=[False, False, True, True, True, True])
+    out["chosen"] = out.index == order.index[0]
+    return out.drop(columns="not_v1")
+
+
+def next_gp_extension(choice, design: GPTuningDesign = GP_TUNING) -> dict | None:
+    """The GP edge rule (`GPTuningDesign`), one extension per round, population first:
+    {"population_size": p} or {"tournament_k": k} to add to the grid, or None (the choice is
+    inside the grid, at the upper population edge, or no extension is left)."""
+    c = choice[choice["chosen"]].iloc[0]
+    pops, ks = design.population_sizes, design.tournament_ks
+    if c["population_size"] == min(pops):
+        p = next((x for x in sorted(design.extension_population_sizes, reverse=True) if x < min(pops)), None)
+        if p is not None:
+            return {"population_size": p}
+    if c["tournament_k"] == max(ks):
+        k = next((x for x in sorted(design.extension_tournament_ks) if x > max(ks)), None)
+        if k is not None:
+            return {"tournament_k": k}
+    return None

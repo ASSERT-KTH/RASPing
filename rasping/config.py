@@ -149,6 +149,10 @@ V2_SEEDS = (0, 1, 2)
 #: calibration on the init pilot's 100 mutants (Nov 25, 2026), and the budgets reported
 #: along the way (read off the same runs' histories).
 BASELINE_BUDGET = 5000
+
+#: Berzelius' CPU partition: CPU-only jobs (symbolic baselines, compilation) go here, since
+#: CPU-only jobs on GPU nodes are cancelled.
+CPU_PARTITION = "berzelius-cpu"
 BASELINE_BUDGETS = (500, 1000, 2000, 3000, 5000)
 
 # --------------------------------------------------------------------------- training
@@ -315,3 +319,53 @@ class TuningDesign:
 
 
 TUNING = TuningDesign()
+
+
+@dataclass(frozen=True)
+class GPTuningDesign:
+    """Pre-registered tuning of the GP baseline (Dec 22, 2026, before any run of it; F60).
+
+    GBPR's starts are tuned (`TuningDesign`), so the GP baseline is tuned the same way, on
+    the same mutants, before either is evaluated:
+
+    mutants    the learning-rate tuning's 116 TracrBench mutants (`tuning.all_tuning_mutants`);
+               GP is evaluated on the same `tuning.evaluation_mutants`.
+    grid       population size (mu = lambda) in `population_sizes` x tournament size in
+               `tournament_ks`; the v1 setting (16, 3) is in the grid. Budget `budget`
+               programs (`BASELINE_BUDGET`, as the v2 GP runs), 30 s evaluation timeout.
+    runs       one run per (mutant, config) at seed `seed`, in `runs/gp_tuning/<stage>/`.
+               Each record adds `val_acc`: the validation accuracy of the program GP
+               returns (best training fitness), computed after the search, which never sees
+               the validation split.
+    choice     made only once every run of the grid exists (a run that fails is rerun
+               unchanged). The config with (1) the most mutants whose returned program gets
+               every validation sequence right (`val_acc == 1`), then (2) the most with
+               `val_acc >= 0.99`, then (3) the lowest median over its 116 runs of programs
+               generated (`num_programs`), then (4) the v1 setting if it is still tied, else
+               the smallest population, then the smallest tournament. Validation only: test
+               accuracy is never used.
+    edges      one extension per round, population first: if the chosen population is the
+               grid's smallest, the next smaller size of `extension_population_sizes` is
+               added, with every tournament size; else if the chosen tournament is the
+               largest, the next of `extension_tournament_ks` is added, with every
+               population size. The search stops when neither applies or the extensions are
+               used up (then the choice stands and is reported as at the edge). 128 is the
+               upper edge: generation 0 tries up to 20 x population single-step mutants of
+               the mutant (`gp.run_gp`), 2,560 of the 5,000 programs at 128, and a larger
+               population could use up the budget before evolving on mutants with few
+               distinct neighbours. Tournament 2 is the smallest that selects at all.
+    evaluation GP repairs with the chosen config, budget `budget`, at the evaluation seeds.
+    """
+
+    population_sizes: tuple = (8, 16, 32, 64, 128)
+    tournament_ks: tuple = (2, 3, 5)
+    extension_population_sizes: tuple = (4,)
+    extension_tournament_ks: tuple = (8,)
+    v1_setting: tuple = (16, 3)
+    budget: int = BASELINE_BUDGET
+    eval_timeout: float = 30.0
+    seed: int = 0
+    stage: str = "full"
+
+
+GP_TUNING = GPTuningDesign()
