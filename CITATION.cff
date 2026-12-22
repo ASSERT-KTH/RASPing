@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: If you use this repository, please cite the paper below.
+type: software
+title: RASPing
+repository-code: https://github.com/ASSERT-KTH/RASPing
+authors:
+- family-names: Silva
+  given-names: André
+- family-names: Thorén
+  given-names: Gustav
+- family-names: Monperrus
+  given-names: Martin
+preferred-citation:
+  type: article
+  title: 'Gradient-Based Program Repair: Fixing Bugs in Continuous Program Spaces'
+  authors:
+  - family-names: Silva
+    given-names: André
+  - family-names: Thorén
+    given-names: Gustav
+  - family-names: Monperrus
+    given-names: Martin
+  year: 2025
+  journal: arXiv
+  url: https://arxiv.org/abs/2505.17703
+  identifiers:
+  - type: other
+    value: arXiv:2505.17703
