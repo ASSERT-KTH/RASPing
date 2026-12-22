@@ -8,11 +8,11 @@ from rasping.model import Model
 
 
 def test_benchmark_size():
-    ms = raspbugs.mutants()
-    assert len(ms) == 847 and len({m.job_id for m in ms}) == 847
+    ms = raspbugs.mutants()  # distinct mutants (F59); the 847 records before: test_distinct_mutants
+    assert len(ms) == 805 and len({m.job_id for m in ms}) == 805
     assert {p: len(raspbugs.mutants(program=p)) for p in PROGRAMS} == {
-        "hist": 46, "most_freq": 284, "reverse": 268, "sort": 249}
-    assert len(raspbugs.mutants(program="most-freq")) == 284
+        "hist": 40, "most_freq": 273, "reverse": 246, "sort": 246}
+    assert len(raspbugs.mutants(program="most-freq")) == 273
     assert {m.mutation_order for m in ms} == {1, 2, 3, 4, 5}
 
 
@@ -44,12 +44,13 @@ def test_stratified_sample():
     orders = [raspbugs.get(j).mutation_order for j in sel]
     assert set(orders) == {1, 2, 3, 4, 5} and min(orders.count(o) for o in range(1, 6)) >= 5
     assert sel == raspbugs.stratified_sample("sort", 25, seed=0)
-    assert len(raspbugs.stratified_sample("hist", 100)) == 46  # capped by the program's size
+    assert len(raspbugs.stratified_sample("hist", 100)) == 40  # capped by the program's distinct mutants
+    assert len(raspbugs.stratified_sample("hist", 100, history=True)) == 46  # its records before F59
 
 
 def test_architecture_index():
     t = raspbugs.architectures()
-    assert sorted(t["job_id"]) == sorted(m.job_id for m in raspbugs.mutants())
+    assert sorted(t["job_id"]) == sorted(m.job_id for m in raspbugs.mutants(history=True))  # a superset of the 805
     sig = t.set_index("job_id")["signature"]
     prog = t.set_index("job_id")["program"]
     for j in t["job_id"].iloc[::50]:

@@ -14,9 +14,20 @@ The TracrBench repository has no license. Its programs are copied here (`source/
 ```python
 from rasping import tracrbench, programs
 programs.tracrbench_programs()                  # the 77 included programs
-m = tracrbench.mutants(program="sorting")[0]    # 1,153 mutants, 20 of them of sorting
+m = tracrbench.mutants(program="sorting")[0]    # 1,142 mutants, 20 of them of sorting
 model = m.compile()                             # mlp_exactness 1000
 ```
+
+## Distinct mutants
+
+Within a program, mutants with the same source are one mutant (F59, Dec 22, 2026). Among
+the buggy, representable mutants of a program, the pipeline keeps the one with the lowest
+mutation order, then the smallest job_id, *before* it draws the 20 per program
+(`build_manifest.distinct`), and every later split (tuning/evaluation) is drawn from the
+benchmark. Mutants with different source that compile to the same weights stay distinct.
+The first manifest (1,153 mutants, drawn before the rule; 30 of them repeated another's
+source) is kept read-only as `tracrbench_pre_f59.jsonl.gz` for the runs made on it; the
+rebuilt benchmark shares 795 mutants with it.
 
 ## Which programs are included
 
@@ -95,10 +106,12 @@ Generated on Berzelius on Nov 25, 2026 (SLURM array 18476981; 1–8 h per progra
 | `FAILED_MUTATION` | 651 |
 | `TIMEOUT` (60 s; mostly count_prime_factors and next_prime) | 629 |
 | buggy and representable | 17,283 |
-| **selected: the benchmark** | **1,153** |
+| distinct (F59) | 16,160 |
+| **selected: the benchmark** | **1,142** |
 
-**58 of the 77 programs contribute mutants**: 56 have 20, multiply_by_length has 19 and
-next_prime has 14. Some programs have no representable mutant at some orders, so their
+**58 of the 77 programs contribute mutants**: 54 have 20, multiply_by_length 19,
+apply_threshold 18, replace_small_tokens 13 and next_prime 12 (all of their distinct
+candidates). Some programs have no representable mutant at some orders, so their
 orders aren't balanced (`mutants.csv.gz`).
 
 **19 programs contribute none**: cosine, cube_each_element, cube_root, decrement,

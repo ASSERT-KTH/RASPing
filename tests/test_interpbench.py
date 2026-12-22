@@ -150,11 +150,11 @@ def test_mutant_manifest():
     from collections import Counter
 
     from rasping.benchmarks import INTERPBENCH as BENCH
-    ms = BENCH.mutants()
+    ms = BENCH.mutants()  # distinct mutants, deduped before the per-program pick (F59)
     counts = Counter(m.program for m in ms)
-    assert len(ms) == 328 and len(counts) == 17
-    assert {p: n for p, n in counts.items() if n != INTERPBENCH.mutants_per_program} == {"case_15": 8}
+    assert len(ms) == 326 and len(counts) == 17
+    assert {p: n for p, n in counts.items() if n != INTERPBENCH.mutants_per_program} == {"case_15": 6}
     # every buggy mutant of these changes the output vocabulary (not representable, F6)
     none = {"case_26", "case_28", "case_29", "case_34", "case_35", "case_36", "case_37"}
     assert set(counts) == {p.name for p in programs.interpbench_programs()} - none
-    assert Counter(m.mutation_order for m in ms) == {1: 69, 2: 62, 3: 79, 4: 62, 5: 56}
+    assert Counter(m.mutation_order for m in ms) == {1: 69, 2: 60, 3: 79, 4: 62, 5: 56}

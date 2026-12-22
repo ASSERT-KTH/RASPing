@@ -114,8 +114,10 @@ The models are small: 465 to 223,474 parameters.
 ## Mutants
 
 Generated Dec 15–16, 2026: one CPU job per program, orders 1–5 (array 18715033). There are
-**328 mutants of 17 programs**, 20 per program except case 15, which has 8. By order:
-69, 62, 79, 62 and 56. (The first manifest had 408 mutants of 21 programs; F47 removed the 80
+**326 mutants of 17 programs**, 20 per program except case 15, which has 6. By order:
+69, 60, 79, 62 and 56. Duplicates are dropped before the 20 per program are drawn (F59); the
+manifest drawn before that rule (328 mutants) is kept read-only as
+`interpbench_pre_f59.jsonl.gz` and shares 226 mutants with this one. (The first manifest had 408 mutants of 21 programs; F47 removed the 80
 mutants of cases 10, 12, 21 and 32 and changed no other selection.)
 
 - **7 programs have no mutant:** cases 26, 28, 29, 34, 35, 36 and 37. They have buggy

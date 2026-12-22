@@ -46,7 +46,7 @@ ARMS = ("compiled", "xavier", "rescaled", "shuffled", "soft:50", "soft:30", "sof
 
 def pick_twin(job_id: str, seed: int) -> str | None:
     """A shape twin of `job_id` chosen with a per-mutant seeded draw (None if there is none)."""
-    twins = raspbugs.shape_twins(job_id)
+    twins = raspbugs.shape_twins(job_id, history=True)  # drawn before the distinct-mutant rule (F59)
     if not twins:
         return None
     rng = np.random.default_rng([seed, int(job_id[:8], 16)])
@@ -69,7 +69,8 @@ def main(n_per_program, sample_seed, seeds, arms, programs, patience, **cli):
     root = RUNS_DIR / "init_pilot"
     default = patience == V1_EARLY_STOPPING_PATIENCE
     suffix = "" if default else f"_patience{patience}"
-    selection = {p: raspbugs.stratified_sample(p, n_per_program, sample_seed) for p in programs}
+    # drawn before the distinct-mutant rule (F59), from the manifest as it was then
+    selection = {p: raspbugs.stratified_sample(p, n_per_program, sample_seed, history=True) for p in programs}
     twins = {j: pick_twin(j, sample_seed) for js in selection.values() for j in js}
     if not cli["dry_run"]:
         root.mkdir(parents=True, exist_ok=True)

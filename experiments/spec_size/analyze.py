@@ -22,6 +22,8 @@ from rasping.tables import latex_table, save_figure, write_table
 def load(version, budget):
     main = load_runs(version, "main_repair")
     main = main[main["program"].isin(PROGRAMS)]
+    if "in_benchmark" in main:  # the benchmark's mutants only (F59); v1 has its own mutant table
+        main = main[main["in_benchmark"].astype(bool)]
     ref = set(main["job_id"])
     spec = load_runs(version, "spec_size")
     spec = spec[spec["job_id"].isin(ref)]

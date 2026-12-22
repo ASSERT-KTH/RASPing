@@ -20,8 +20,9 @@ from rasping.config import PROGRAMS, RUNS_DIR
 
 
 def select_mutants(program: str, subset_size: int = 20, seed: int = 0) -> list[str]:
-    """The v1 selection: `raspbugs.stratified_sample` (20 per program, seed 0)."""
-    return raspbugs.stratified_sample(program, subset_size, seed)
+    """The v1 selection: `raspbugs.stratified_sample` (20 per program, seed 0), from every
+    pre-F59 manifest record, as it was drawn (F59)."""
+    return raspbugs.stratified_sample(program, subset_size, seed, history=True)
 
 
 @click.command()

@@ -4,7 +4,7 @@ Code, benchmark and results for *Gradient-Based Program Repair: Fixing Bugs in C
 Program Spaces* ([arXiv:2505.17703](https://arxiv.org/abs/2505.17703)). The method works in
 four steps:
 
-1. Take a buggy RASP program from the RaspBugs benchmark (847 mutants of four programs).
+1. Take a buggy RASP program from the RaspBugs benchmark (805 distinct mutants of four programs).
 2. Compile it exactly into Transformer weights with [Tracr](https://github.com/google-deepmind/tracr).
 3. Run gradient descent on those weights against an input-output specification.
 4. Count the program as repaired if its held-out exact-match accuracy is at least 99%.
@@ -14,7 +14,7 @@ The code is compared against symbolic search baselines (genetic programming and 
 > **Status (Nov 2026).** The TMLR submission was rejected with an invitation to resubmit. The
 > code was cleaned up afterwards. `results/v1_tmlr/` and `paper_artifacts/v1_tmlr/` reproduce
 > the submitted paper exactly, except Appendix C: the two Dyck programs were removed from
-> RaspBugs, which now has 847 mutants instead of 1,466 (FINDINGS F35). Bugs and
+> RaspBugs, which now has 805 mutants instead of 1,466 (FINDINGS F35, F59). Bugs and
 > inconsistencies found during the cleanup are tracked in
 > [`docs/FINDINGS.md`](docs/FINDINGS.md); some of them change results once rerun.
 > The submitted code is tagged `tmlr-submission-1`.

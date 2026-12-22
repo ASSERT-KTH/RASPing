@@ -272,7 +272,11 @@ class TuningDesign:
     separately so that comparing starts does not favour the one the v2 defaults suit:
 
     mutants    all TracrBench tuning mutants (`tuning.tuning_mutants(salt)`: 2 per program,
-               116), the pilot's 8 included. They are excluded from every evaluation.
+               116). The tuned evaluation repairs `tuning.evaluation_mutants` only, which excludes
+               them and every other mutant tuned on.
+               Since F59 they are drawn from the rebuilt benchmark: 63 of the first 116 stay,
+               2 reuse the runs of a first-draw mutant with the same source, 51 are new; the
+               pilots' mutants come from the manifest before the rule (`pilot_mutants`).
     grid       learning rate in `learning_rates`; logit scale and Adam eps fixed at
                `logit_scale`, `adam_eps` (the v2 values). The pilot found no gain from T = 100
                once runs return their fewest-error parameters (F56), at ~5x the cost (F57).

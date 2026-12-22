@@ -5,9 +5,15 @@ mutation_order, operators, source, diff, oracle accuracy) plus an architecture i
 (`<dir>/architectures.csv`). Both are produced by the generation pipelines in `raspbugs/`
 and `tracrbench/` (see their READMEs).
 
-    RASPBUGS     847 mutants of hist, most_freq, reverse and sort (`rasping.raspbugs`)
+    RASPBUGS     mutants of hist, most_freq, reverse and sort (`rasping.raspbugs`)
     TRACRBENCH   mutants of the included TracrBench programs (`rasping.tracrbench`)
     INTERPBENCH  mutants of the included InterpBench programs (`interpbench/`)
+
+Distinct mutants (F59). Within a program, mutants with the same source are one mutant; the
+generation pipeline keeps the one with the lowest mutation order, then the smallest job_id,
+before it selects the benchmark (`raspbugs/build_manifest.py`): RaspBugs 805, TracrBench
+1,142, InterpBench 326 mutants. The manifests as they were before that rule stay readable
+(`<name>_pre_f59.jsonl.gz`, `history=True`, `get`) for runs and samples made before it.
 
 Job ids are unique across benchmarks; `get_mutant(job_id)` finds a mutant in any of them.
 """
@@ -59,17 +65,19 @@ class Benchmark:
     def __init__(self, name: str, root: Path):
         self.name = name
         self.manifest = root / f"{name}.jsonl.gz"
+        #: The manifest as it was before the distinct-mutant rule (F59), read-only: it lets runs,
+        #: pilots and samples made before the rule find their mutants (`get`, `history=True`).
+        self.history = root / f"{name}_pre_f59.jsonl.gz"
         self.architectures_path = root / "architectures.csv"
 
     def __repr__(self):
         return f"Benchmark({self.name!r}, {len(self._mutants)} mutants)"
 
-    @cached_property
-    def _mutants(self) -> dict[str, Mutant]:
+    def _load(self, path: Path) -> dict[str, Mutant]:
         out = {}
-        if not self.manifest.exists():
+        if not path.exists():
             return out
-        with gzip.open(self.manifest, "rt") as f:
+        with gzip.open(path, "rt") as f:
             for line in f:
                 r = json.loads(line)
                 out[r["job_id"]] = Mutant(
@@ -85,13 +93,40 @@ class Benchmark:
                 )
         return out
 
-    def mutants(self, program: str | None = None, sort: bool = True) -> list[Mutant]:
-        """The benchmark's mutants (optionally of one program).
+    @cached_property
+    def _mutants(self) -> dict[str, Mutant]:
+        return self._load(self.manifest)
+
+    @cached_property
+    def _history(self) -> dict[str, Mutant]:
+        return self._load(self.history)
+
+    @cached_property
+    def _by_source(self) -> dict[tuple[str, str], str]:
+        return {(m.program, m.source): m.job_id for m in self._mutants.values()}
+
+    def in_benchmark(self, job_id: str) -> bool:
+        """Whether `job_id` is one of the benchmark's mutants (not only a pre-F59 record)."""
+        return job_id in self._mutants
+
+    def duplicate_of(self, job_id: str) -> str | None:
+        """For a pre-F59 record that is not in the benchmark: the benchmark mutant with its
+        program and source (the same mutant, F59), if any. None for benchmark mutants and for
+        records whose source the benchmark does not have. KeyError for unknown ids."""
+        if job_id in self._mutants:
+            return None
+        m = self._history[job_id]
+        return self._by_source.get((m.program, m.source))
+
+    def mutants(self, program: str | None = None, sort: bool = True,
+                history: bool = False) -> list[Mutant]:
+        """The benchmark's mutants (optionally of one program), all distinct (F59); with
+        `history=True`, the manifest records as they were before that rule.
 
         Sorted by (program, job_id), or in manifest order (the order the generation
         pipeline produced them) with `sort=False`.
         """
-        ms = list(self._mutants.values())
+        ms = list((self._history if history else self._mutants).values())
         if program is not None:
             ms = [m for m in ms if m.program == programs.canonical(program)]
         return sorted(ms, key=lambda m: (m.program, m.job_id)) if sort else ms
@@ -100,18 +135,21 @@ class Benchmark:
         return sorted({m.program for m in self._mutants.values()})
 
     def get(self, job_id: str) -> Mutant:
-        return self._mutants[job_id]
+        """A benchmark mutant, or a pre-F59 record (see `in_benchmark`)."""
+        return self._mutants[job_id] if job_id in self._mutants else self._history[job_id]
 
     def __contains__(self, job_id: str) -> bool:
-        return job_id in self._mutants
+        return job_id in self._mutants or job_id in self._history
 
-    def stratified_sample(self, program: str, n: int, seed: int = 0) -> list[str]:
+    def stratified_sample(self, program: str, n: int, seed: int = 0, history: bool = False) -> list[str]:
         """`n` job_ids of `program`, stratified by mutation order (manifest order, seeded).
 
         See `stratified_ids`; this is the selection rule of the v1 init control (20 per
-        program, seed 0).
+        program, seed 0). Samples drawn before the distinct-mutant rule (F59: the v1 init
+        control, the v2 init pilot and the baseline budget calibration on its sample)
+        reproduce with `history=True`.
         """
-        ms = self.mutants(program=program, sort=False)
+        ms = self.mutants(program=program, sort=False, history=history)
         return stratified_ids([(m.job_id, m.mutation_order) for m in ms], n, seed)
 
     def architectures(self):
@@ -120,14 +158,21 @@ class Benchmark:
 
         return pd.read_csv(self.architectures_path)
 
-    def shape_twins(self, job_id: str, same_program: bool = True) -> list[str]:
-        """Other mutants whose compiled parameters have exactly the same names and shapes."""
+    def shape_twins(self, job_id: str, same_program: bool = True, history: bool = False) -> list[str]:
+        """Other mutants whose compiled parameters have exactly the same names and shapes:
+        benchmark mutants other than `job_id` itself under another id (same program and
+        source, F59); with `history=True`, any indexed record (the pre-F59 draw)."""
         t = self.architectures()
         row = t.loc[t["job_id"] == job_id].iloc[0]
         hit = (t["signature"] == row["signature"]) & (t["job_id"] != job_id)
         if same_program:
             hit &= t["program"] == row["program"]
-        return sorted(t.loc[hit, "job_id"])
+        out = sorted(t.loc[hit, "job_id"])
+        if history:
+            return out
+        me = self.get(job_id)
+        return [j for j in out if self.in_benchmark(j)
+                and (self.get(j).program, self.get(j).source) != (me.program, me.source)]
 
 
 def stratified_ids(items: list[tuple[str, int]], n: int, seed: int = 0) -> list[str]:

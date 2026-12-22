@@ -44,6 +44,8 @@ def load_series(version: str, budget: int):
     """
     main = load_runs(version, "main_repair")
     main = main[main["program"].isin(PROGRAMS)]
+    if "in_benchmark" in main:  # the benchmark's mutants only (F59); v1 has its own mutant table
+        main = main[main["in_benchmark"].astype(bool)]
     d = results_dir(version, "main_repair")
     val = pd.read_csv(d / "val_curves.csv.gz")
     val = val[val["job_id"].isin(main["job_id"])]

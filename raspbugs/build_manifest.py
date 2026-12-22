@@ -7,9 +7,12 @@ and writes, for the benchmark in `<root>` (raspbugs, tracrbench or interpbench):
 
     <root>/<root>.jsonl.gz  the benchmark: buggy mutants whose compiled output vocabulary can
                             represent the specification's outputs (F6), with source, diff, ...
-                            TracrBench and InterpBench: at most `mutants_per_program` per
-                            program (`config`), stratified by mutation order (`selected`)
-    <root>/mutants.csv.gz   every mutant with its status, `representable` and `selected`
+                            Within a program, mutants with the same source are one mutant: the
+                            lowest order, then the smallest job_id, is the candidate (F59).
+                            TracrBench and InterpBench: at most `mutants_per_program` distinct
+                            mutants per program (`config`), stratified by mutation order
+    <root>/mutants.csv.gz   every mutant with its status, `representable`, `duplicate_of` and
+                            `selected`
 
     python raspbugs/build_manifest.py [--root raspbugs] [--results-dir <root>/results]
 """
@@ -101,21 +104,38 @@ def iter_mutants(root: Path, results_dir: Path):
             }
 
 
+def distinct(rows: list[dict]) -> None:
+    """Mark candidates (representable mutants) that repeat another candidate's program and
+    source (`duplicate_of`: the kept one, the lowest mutation order, then the smallest job_id;
+    F59). Within a program, mutants that are the same symbolic program are one mutant."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for r in rows:
+        r["duplicate_of"] = None
+        if r["representable"]:
+            groups.setdefault((r["program"], r["source"]), []).append(r)
+    for g in groups.values():
+        keep = min(g, key=lambda r: (r["mutation_order"], r["job_id"]))
+        for r in g:
+            if r is not keep:
+                r["duplicate_of"] = keep["job_id"]
+
+
 def select(rows: list[dict], name: str) -> None:
-    """Mark the benchmark's mutants (`selected`): all representable ones for RaspBugs; for
-    TracrBench and InterpBench at most `mutants_per_program` per program, stratified by mutation
-    order."""
+    """Mark the benchmark's mutants (`selected`) among distinct candidates (`distinct`, F59):
+    all of them for RaspBugs; for TracrBench and InterpBench at most `mutants_per_program` per
+    program, stratified by mutation order."""
     from rasping.benchmarks import stratified_ids
     from rasping.config import INTERPBENCH, TRACRBENCH
 
+    distinct(rows)
     for r in rows:
-        r["selected"] = r["representable"]
+        r["selected"] = r["representable"] and r["duplicate_of"] is None
     rules = {"tracrbench": TRACRBENCH, "interpbench": INTERPBENCH}.get(name)
     if rules is None:
         return
     for program in sorted({r["program"] for r in rows}):
         cands = [(r["job_id"], r["mutation_order"]) for r in rows
-                 if r["program"] == program and r["representable"]]
+                 if r["program"] == program and r["representable"] and r["duplicate_of"] is None]
         keep = set(stratified_ids(cands, rules.mutants_per_program, rules.sample_seed))
         for r in rows:
             if r["program"] == program:
@@ -140,7 +160,8 @@ def main(root, results_dir):
                 "job_id", "program", "mutation_order", "operators", "oracle_accuracy_50",
                 "diff", "source", "mutations")}) + "\n").encode())
     table = pd.DataFrame([{k: r.get(k) for k in ("job_id", "program", "mutation_order", "status",
-                                                  "oracle_accuracy_50", "representable", "selected")}
+                                                  "oracle_accuracy_50", "representable", "duplicate_of",
+                                                  "selected")}
                           for r in rows])
     table["operators"] = [";".join(r["operators"]) for r in rows]
     table.to_csv(root / "mutants.csv.gz", index=False, compression={"method": "gzip", "mtime": 0})

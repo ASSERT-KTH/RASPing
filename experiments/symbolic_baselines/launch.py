@@ -11,7 +11,7 @@ records into tables with `experiments/symbolic_baselines/collect.py`.
 Budget calibration on the init pilot's sample (25 per program, stratified by order):
 
     python experiments/symbolic_baselines/launch.py --method bfs --budget 5000 \
-        --n-per-program 25 --timeout-hours 24 --partition <cpu partition>
+        --n-per-program 25 --pre-f59-sample --timeout-hours 24 --partition <cpu partition>
 
 On the 847 benchmark mutants, v1 at budget 1,000 took at most 3.5 h per run (median
 0.7 h GP, 0.9 h BFS) and 664 / 891 CPU-hours in total. A run's record is written only when
@@ -50,11 +50,14 @@ RUN_SCRIPT = "experiments/symbolic_baselines/run.py"
 @click.option("--n-per-program", type=int, default=None,
               help="Only a stratified sample of this many mutants per program (Benchmark.stratified_sample)")
 @click.option("--sample-seed", type=int, default=0, show_default=True)
+@click.option("--pre-f59-sample", is_flag=True,
+              help="Draw --n-per-program from the manifest before the distinct-mutant rule (F59), as the "
+                   "init pilot's sample (the budget calibration) was drawn")
 @click.option("--timeout-hours", type=float, default=12, show_default=True, help="SLURM time limit per job")
 @click.option("--partition", default=None, help="SLURM partition (e.g. the cluster's CPU partition)")
 @click.option("--mem-gb", type=int, default=32, show_default=True, help="SLURM memory per job (F37)")
 @cluster.add_cli_options
-def main(method, benchmark, budget, n_per_program, sample_seed, timeout_hours, partition, mem_gb,
+def main(method, benchmark, budget, n_per_program, sample_seed, pre_f59_sample, timeout_hours, partition, mem_gb,
          dry_run, local, no_container, limit, pack):
     if pack is not None:
         raise click.UsageError("--pack is for GPU jobs; symbolic baselines run on CPUs")
@@ -65,7 +68,7 @@ def main(method, benchmark, budget, n_per_program, sample_seed, timeout_hours, p
         mutants = bench.mutants()
     else:
         mutants = [bench.get(j) for p in bench.programs()
-                   for j in bench.stratified_sample(p, n_per_program, sample_seed)]
+                   for j in bench.stratified_sample(p, n_per_program, sample_seed, history=pre_f59_sample)]
     todo = [m for m in mutants if not (out / f"{m.job_id}.json").exists()]
     print(f"{benchmark} {method} budget {budget}: {len(mutants) - len(todo)}/{len(mutants)} done, "
           f"{len(todo)} to run")

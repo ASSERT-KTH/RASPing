@@ -18,12 +18,14 @@ def rank(salt: str, key: str) -> str:
     return hashlib.sha256(f"{salt}:{key}".encode()).hexdigest()
 
 
-def tuning_mutants(salt: str = TUNING_PILOT.salt) -> dict[str, tuple[Mutant, Mutant]]:
+def tuning_mutants(salt: str = TUNING_PILOT.salt, history: bool = False) -> dict[str, tuple[Mutant, Mutant]]:
     """Per TracrBench program: its (order 1-2, order 3-5) tuning mutants, each the one with the
-    smallest hash in its group. A program lacking a group takes its next-smallest mutant."""
+    smallest hash in its group. A program lacking a group takes its next-smallest mutant.
+    Drawn from the benchmark (F59); `history=True` gives the selection from the manifest as it
+    was before that rule (the pilots')."""
     out = {}
     for program in TRACRBENCH.programs():
-        ms = sorted((m for m in TRACRBENCH.mutants() if m.program == program),
+        ms = sorted((m for m in TRACRBENCH.mutants(history=history) if m.program == program),
                     key=lambda m: rank(salt, m.job_id))
         low = next((m for m in ms if m.mutation_order <= 2), None)
         high = next((m for m in ms if m.mutation_order >= 3), None)
@@ -44,7 +46,9 @@ def pilot_programs(design: TuningPilot = TUNING_PILOT) -> list[str]:
 
 
 def pilot_mutants(design: TuningPilot = TUNING_PILOT) -> list[Mutant]:
-    tm = tuning_mutants(design.salt)
+    """The pilots' mutants, drawn from the manifest as it was before the distinct-mutant rule
+    (F59), so they are the mutants the pilots ran."""
+    tm = tuning_mutants(design.salt, history=True)
     return [tm[p][i % 2] for i, p in enumerate(pilot_programs(design))]
 
 
@@ -84,6 +88,21 @@ def tuning_configs(design: TuningDesign = TUNING) -> list[Config]:
         c = Config("", lr, design.logit_scale, design.adam_eps)
         out.append(Config(c.settings, lr, design.logit_scale, design.adam_eps))
     return out
+
+
+def evaluation_mutants(benchmark: str = "tracrbench", design: TuningDesign = TUNING) -> list[Mutant]:
+    """The mutants a tuned evaluation repairs: RaspBugs and InterpBench in full; for TracrBench,
+    the benchmark's mutants that were never tuned on, i.e. whose program and source are not
+    those of a tuning mutant, of a tuning mutant drawn before the distinct-mutant rule, or of
+    a pilot mutant (F59): 1,014."""
+    from rasping.benchmarks import BENCHMARKS
+
+    if benchmark != "tracrbench":
+        return BENCHMARKS[benchmark].mutants()
+    seen = [*all_tuning_mutants(design), *[m for v in tuning_mutants(design.salt, history=True).values() for m in v],
+            *pilot_mutants()]
+    seen = {(m.program, m.source) for m in seen}
+    return [m for m in TRACRBENCH.mutants() if (m.program, m.source) not in seen]
 
 
 def all_tuning_mutants(design: TuningDesign = TUNING) -> list[Mutant]:
@@ -164,6 +183,9 @@ def choose_learning_rates(runs, design: TuningDesign = TUNING):
     df = runs[(runs["logit_scale"] == design.logit_scale) & (runs["adam_eps"] == design.adam_eps)
               & (runs["cfg_selection"] == design.selection) & (runs["seed"] == design.seed)
               & runs["init"].isin(design.starts)].copy()
+    # A run of a dropped duplicate is a run of the mutant the benchmark keeps (F59): same
+    # program and source, hence the same compiled model, data and run; the job id only names it.
+    df["job_id"] = [TRACRBENCH.duplicate_of(j) or j if j in TRACRBENCH else j for j in df["job_id"]]
     fixed = [c for c in df.columns if c.startswith("cfg_") and c not in ("cfg_learning_rate", "cfg_selection")]
     for col in fixed + ["n_train", "n_val"]:
         if col in df and df[col].nunique(dropna=False) > 1:
@@ -172,7 +194,8 @@ def choose_learning_rates(runs, design: TuningDesign = TUNING):
     rows = []
     for init in design.starts:
         for lr in design.learning_rates:
-            r = df[(df["init"] == init) & (abs(df["cfg_learning_rate"] - lr) <= 1e-12 * lr)]
+            r = df[(df["init"] == init) & (abs(df["cfg_learning_rate"] - lr) <= 1e-12 * lr)
+                   & df["job_id"].isin(ids)]  # runs of other mutants do not count
             if set(r["job_id"]) != ids or len(r) != len(ids):
                 raise ValueError(f"{init} lr={lr:g}: {len(r)} runs of {r['job_id'].nunique()} mutants, "
                                  f"expected one run of each of the {len(ids)} tuning mutants")

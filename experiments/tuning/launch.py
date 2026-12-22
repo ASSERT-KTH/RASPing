@@ -15,6 +15,7 @@ The calibration of the same programs' references runs through the controls launc
 import click
 
 from rasping import cluster, tuning
+from rasping.benchmarks import TRACRBENCH
 from rasping.config import RUNS_DIR, TUNING, TUNING_PILOT
 
 
@@ -28,6 +29,11 @@ def commands(design: str = "tuning") -> tuple[list[list[str]], int, int]:
     d = TUNING if design == "tuning" else TUNING_PILOT
     configs = tuning.tuning_configs(d) if design == "tuning" else tuning.configs(d)
     mutants = tuning.all_tuning_mutants(d) if design == "tuning" else tuning.pilot_mutants(d)
+    # A run under the id of a dropped duplicate (same program and source, F59) is this run.
+    copies = {}
+    for m in TRACRBENCH.mutants(history=True):
+        if TRACRBENCH.duplicate_of(m.job_id):
+            copies.setdefault(TRACRBENCH.duplicate_of(m.job_id), []).append(m.job_id)
     out = []
     # Configs and starts outer, mutants inner: a packed job's queue mixes programs (8 per
     # 16-command queue in the tuning), so neither its memory nor its run lengths pile up on one.
@@ -35,7 +41,8 @@ def commands(design: str = "tuning") -> tuple[list[list[str]], int, int]:
         for start in d.starts:
             for m in mutants:
                 out_dir = run_dir(m.program, m.job_id, start, c, d.seed, d.stage)
-                if not (out_dir / "run.json").exists():
+                done = [run_dir(m.program, j, start, c, d.seed, d.stage) for j in [m.job_id, *copies.get(m.job_id, [])]]
+                if not any((x / "run.json").exists() for x in done):
                     out.append(["python", "-m", "rasping.repair", "--job-id", m.job_id, "--out", str(out_dir),
                                 "--init", start, "--seed", str(d.seed), "--selection", d.selection,
                                 *c.args()])

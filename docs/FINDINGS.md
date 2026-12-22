@@ -889,6 +889,64 @@ weights and training numerics (`tests/test_golden.py`).
   results; the paper must say so. Evaluation mutants remain untouched.
 - **Invalidates:** nothing (the 1,044 runs are reused unchanged).
 
+### F59 — Benchmarks counted mutants with the same source as different mutants — `fixed` (rule)
+- **Evidence (tuning soundness audit, Dec 22, 2026):** within one program, several manifest
+  records had exactly the same source, reached by different mutation paths (e.g.
+  `NumberReplacer` vs `decrement-integer`, or the same edits in another order): RaspBugs 42
+  redundant records in 41 groups (reverse 22, most_freq 11, hist 6, sort 3), TracrBench 30
+  in 29 groups (14 programs), InterpBench 6 in 6 groups (5 programs). Comparing sources up
+  to names and comments (`programs.canonical_source`) finds the same groups. Five
+  TracrBench evaluation mutants had the source of a tuning mutant, so tuning and evaluation
+  were not disjoint.
+- **Rule (decided Dec 22, 2026, by the user, before any tuned evaluation run):** within each
+  program, mutants that are the same symbolic program are one mutant, and the pipeline
+  dedupes before any selection or split. `raspbugs/build_manifest.py` (`distinct`, `select`)
+  keeps, among a program's buggy representable mutants with one source, the lowest mutation
+  order, then the smallest job_id, and only then draws the TracrBench/InterpBench 20 per
+  program. Identical source in different programs is two mutants (different
+  specifications); different source compiling to the same weights is two mutants (on the
+  pre-F59 split, 99 TracrBench evaluation mutants with source different from every tuning
+  mutant of their program compiled to the same weights and encodings as one; a symbolic
+  repair must make different edits).
+- **Rebuild:** TracrBench 1,153 -> 1,142 mutants (795 kept, 347 new, 358 left; apply_threshold
+  18, multiply_by_length 19, next_prime 12 and replace_small_tokens 13 have no more distinct
+  candidates); InterpBench 328 -> 326 (226 kept, 100 new; case_15 has 6); RaspBugs, which keeps
+  every representable mutant, 847 -> 805 (its old manifest minus the 42). Rebuilt from the
+  raw cosmic-ray outputs (`RASPing-tb/tracrbench/results`, `RASPing-ib/interpbench/results`);
+  rebuilding the old rule from them reproduces the old manifests exactly. The old manifests
+  stay, read-only, as `<name>_pre_f59.jsonl.gz`: `get` and `mutants(history=True)` find their
+  records, so earlier runs, the v1 init control, the v2 init pilot and the tuning pilots
+  (`tuning.pilot_mutants`) still resolve and reproduce. `architectures.csv` covers both
+  (the 347 new TracrBench mutants compiled in job 18816924; old rows unchanged).
+- **Consequences:** the tuning mutants are redrawn by the registered hash rule from the
+  rebuilt TracrBench: 63 of 116 are unchanged, and 2 (bf34193f, 3469e118) have the source of a
+  tuning mutant drawn before the rule (e142c9f1, c2294458), whose runs they reuse: a run
+  depends on the mutant's source (compiled model), program (data), seed and settings, and the
+  job id only names it (`rasping/repair.py`). Checked: each pair compiles to byte-identical
+  parameters, and their 9 v2 runs each (3 starts x 3 seeds) agree on n_epochs, best_step,
+  test and validation accuracy. `tuning.choose_learning_rates` counts such a run as the
+  benchmark mutant's and refuses runs under both ids; the tuning launcher counts it as done.
+  The other 51 tuning mutants are new: 765 runs (51 x 3 starts x 5 learning rates), then the
+  registered choice and edge rule (F57, F58) are applied again to the 116. TracrBench
+  evaluation (`tuning.evaluation_mutants`): the benchmark minus every mutant tuned on, i.e.
+  with the program and source of a tuning mutant, of a tuning mutant drawn before the rule,
+  or of a pilot mutant: 1,142 - 116 - 12 = 1,014. The 12 were tuned on before the redraw:
+  0d42cd28, 1f902b13, 2f938d86, 331bd0a6, 37fdc767, 5673c3ff (a pilot mutant), 62833d97,
+  7e55d881, a21cf64c, cc694b95, and a374802b and 4102f9e2 (same source as the first-draw
+  tuning mutants b58ea7d3 and 5dfe1fa3, the latter a pilot mutant).
+- **Shape twins:** `shape_twins` now returns benchmark mutants other than the mutant itself
+  under another id. In the v2 init pilot (drawn before the rule; `history=True` reproduces
+  it), 2 'from' twins had the mutant's own source, so those 'from' runs started from its
+  own compiled weights: 360c0af1 -> 75b030f8 and a7ea0408 -> fc761d98.
+  `results.mutant_table` lists benchmark mutants and pre-F59 records (`in_benchmark`,
+  `duplicate_of`); v2 analyses keep benchmark mutants only. New samples
+  (`stratified_sample`) draw from the benchmark; `history=True` reproduces old ones.
+- **Invalidates:** the tuning choice of F58 (redone on the redrawn tuning mutants) and every
+  v2 TracrBench/InterpBench count or rate built before this entry (different mutants);
+  v2 RaspBugs tables (42 duplicates weighted some programs and mutation paths twice). No
+  run is wrong; runs of mutants that left a benchmark are no longer reported.
+  `results/v1_tmlr` is frozen and unaffected (its own mutant table).
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

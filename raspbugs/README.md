@@ -1,7 +1,10 @@
 # RaspBugs: generating the benchmark
 
-RaspBugs is a set of 847 buggy RASP programs ("mutants") obtained by mutating four reference
-programs: hist (46), most_freq (284), reverse (268) and sort (249). The benchmark itself is
+RaspBugs is a set of 805 buggy RASP programs ("mutants") obtained by mutating four reference
+programs: hist (40), most_freq (273), reverse (246) and sort (246). Within a program, mutants
+with the same source are one mutant (F59): the pipeline keeps the lowest mutation order, then
+the smallest job_id. Before that rule the manifest had 847 records (46, 284, 268, 249); it is
+kept, read-only, as `raspbugs_pre_f59.jsonl.gz` (`history=True`). The benchmark itself is
 the manifest `raspbugs.jsonl.gz`: one record per mutant, holding its mutated source, diff,
 operators and mutation order. Load it with `rasping.raspbugs`:
 
@@ -24,7 +27,8 @@ python -m rasping.raspbugs <job_id>     # print a mutant and its diff
 | `oracle/` | the test cosmic-ray runs on each mutant to label it (compiles it, measures accuracy on 50 test samples) |
 | `run_mutations.py` | step 1: write cosmic-ray configs and run them per program and mutation order |
 | `build_manifest.py` | step 2: re-apply diffs, label mutants from the oracle output, write the manifest |
-| `raspbugs.jsonl.gz` | the benchmark manifest: the 847 mutants |
+| `raspbugs.jsonl.gz` | the benchmark manifest: the 805 mutants |
+| `raspbugs_pre_f59.jsonl.gz` | the manifest before the distinct-mutant rule (847 records; F59), read-only |
 | `architectures.py`, `architectures.csv` | each mutant's compiled architecture: parameter count, layers, shape signature (`rasping.raspbugs.shape_twins`) |
 
 ## Regenerating

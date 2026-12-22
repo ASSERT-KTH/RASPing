@@ -39,7 +39,7 @@ def test_pilot_programs_and_mutants():
     ps = tuning.pilot_programs()
     assert len(ps) == len(set(ps)) == TUNING_PILOT.n_attention + TUNING_PILOT.n_elementwise
     assert [att[p] for p in ps] == [True] * TUNING_PILOT.n_attention + [False] * TUNING_PILOT.n_elementwise
-    tm = tuning.tuning_mutants()
+    tm = tuning.tuning_mutants(history=True)  # the pilots were drawn before F59
     assert tuning.pilot_mutants() == [tm[p][i % 2] for i, p in enumerate(ps)]
 
 
@@ -314,6 +314,13 @@ def test_tuning_design_commands(tmp_path, monkeypatch):
     first.mkdir(parents=True)
     (first / "run.json").write_text("{}")
     assert len(mod.commands()[0]) == n_runs - 1
+    # a run under a dropped duplicate's id counts as done (F59)
+    kept = next(m for m in tuning.all_tuning_mutants() if m.job_id.startswith("bf34193f"))
+    dropped = next(m.job_id for m in TRACRBENCH.mutants(history=True) if m.job_id.startswith("e142c9f1"))
+    out = next(o for o in outs if f"/{kept.job_id}/" in o).replace(kept.job_id, dropped)
+    tmp_path.joinpath(*out.split(str(tmp_path) + "/")[1].split("/")).mkdir(parents=True)
+    tmp_path.joinpath(*out.split(str(tmp_path) + "/")[1].split("/"), "run.json").write_text("{}")
+    assert len(mod.commands()[0]) == n_runs - 2
 
 
 def _choice_runs(scores):
@@ -397,3 +404,54 @@ def test_edge_rule_extends_until_the_choice_is_interior():
     out = tuning.choose_learning_rates(_choice_runs(scores), last)
     assert tuning.next_extension(out, last) is None
     assert out[out["chosen"] & (out["init"] == "xavier")]["learning_rate"].item() == max(last.learning_rates)
+
+
+def test_tuning_mutants_are_benchmark_mutants_after_f59():
+    """F59: tuning mutants are drawn from the rebuilt benchmark. Two tuning mutants drawn
+    before the rule (e142c9f1, c2294458) left it; their source is a new tuning mutant's."""
+    ids = {m.job_id for m in tuning.all_tuning_mutants()}
+    assert len(ids) == 116 and all(TRACRBENCH.in_benchmark(j) for j in ids)
+    old = {m.job_id for v in tuning.tuning_mutants(history=True).values() for m in v}
+    assert len(ids & old) == 63
+    for o, n in {"e142c9f1": "bf34193f", "c2294458": "3469e118"}.items():
+        o = next(j for j in old if j.startswith(o))
+        assert not TRACRBENCH.in_benchmark(o) and TRACRBENCH.duplicate_of(o).startswith(n)
+        assert TRACRBENCH.duplicate_of(o) in ids
+        a, b = TRACRBENCH.get(o), TRACRBENCH.get(TRACRBENCH.duplicate_of(o))
+        assert (a.program, a.source) == (b.program, b.source)
+
+
+def test_runs_of_a_dropped_duplicate_count_for_its_kept_mutant():
+    """F59: runs under a dropped duplicate's id (as e142c9f1 and c2294458 were run) count as
+    runs of the kept mutant; a run under both ids is a duplicate run and is refused."""
+    scores = {(i, lr): (100, 100, 500) for i in TUNING.starts for lr in TUNING.learning_rates}
+    runs = _choice_runs(scores)
+    kept = {TRACRBENCH.duplicate_of(m.job_id): m.job_id for m in TRACRBENCH.mutants(history=True)
+            if TRACRBENCH.duplicate_of(m.job_id) in set(runs["job_id"])}
+    assert len(kept) >= 2  # at least e142c9f1 and c2294458
+    old = runs.replace({"job_id": kept})  # the runs under the dropped ids, as they were run
+    assert set(old["job_id"]) & set(kept.values()) == set(kept.values())
+    assert tuning.choose_learning_rates(old)["runs"].eq(116).all()
+    with pytest.raises(ValueError, match="expected one run"):
+        tuning.choose_learning_rates(pd.concat([runs, old[old["job_id"].isin(kept.values())]]))
+    # runs of other mutants (an evaluation mutant, an id in no manifest) do not count
+    ev = tuning.evaluation_mutants()[0].job_id
+    other = pd.concat([runs.iloc[:15].assign(job_id=ev, returned_val_errors=5, returned_val_acc=0.0),
+                       runs.iloc[:15].assign(job_id="nowhere", returned_val_errors=5, returned_val_acc=0.0)])
+    a = tuning.choose_learning_rates(runs)
+    b = tuning.choose_learning_rates(pd.concat([runs, other]))
+    assert a.equals(b)
+
+
+def test_evaluation_mutants_and_pilot_selection():
+    """F59: TracrBench evaluation = the benchmark minus every mutant tuned on (same program and
+    source as a tuning mutant, one drawn before the rule, or a pilot mutant): 1,014. The pilots
+    keep their pre-rule selection (e142c9f1 included)."""
+    ev = tuning.evaluation_mutants()
+    seen = [*tuning.all_tuning_mutants(), *[m for v in tuning.tuning_mutants(history=True).values() for m in v],
+            *tuning.pilot_mutants()]
+    assert {(m.program, m.source) for m in ev}.isdisjoint({(m.program, m.source) for m in seen})
+    assert len(ev) == 1014 and len({m.job_id for m in ev} | {m.job_id for m in tuning.all_tuning_mutants()}) == 1130
+    assert len(tuning.evaluation_mutants("raspbugs")) == 805
+    pilot = [m.job_id[:8] for m in tuning.pilot_mutants()]
+    assert "e142c9f1" in pilot and len(pilot) == 8

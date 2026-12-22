@@ -1,5 +1,8 @@
 """Index the compiled architecture of every mutant -> <benchmark>/architectures.csv.
 
+The index covers the benchmark's mutants and the records of its manifest before the
+distinct-mutant rule (F59), so earlier runs' "from:" twins still resolve. Rows already in the
+index are kept (a signature depends only on the mutant); `--recompute` compiles every mutant.
 One row per mutant: job_id, program, mutation_order, n_params, n_layers and `signature`,
 a hash of the sorted parameter names and shapes. Mutants with the same signature have
 interchangeable weights (almost always mutants of the same program; a few most_freq and
@@ -33,12 +36,17 @@ def signature(params) -> tuple[str, int, int]:
 @click.option("--benchmark", "name", type=click.Choice(sorted(BENCHMARKS)), default="raspbugs",
               show_default=True)
 @click.option("--program", "only", multiple=True, help="Only these programs (merged into the CSV)")
-def main(name, only):
+@click.option("--recompute", is_flag=True, help="Compile every mutant, not only those missing from the index")
+def main(name, only, recompute):
     bench = BENCHMARKS[name]
     out = bench.architectures_path
+    have = bench.architectures().set_index("job_id") if out.exists() and not recompute else None
     rows = []
     for p in only or bench.programs():
-        for m in bench.mutants(program=p):
+        for m in {x.job_id: x for x in [*bench.mutants(program=p, history=True), *bench.mutants(program=p)]}.values():
+            if have is not None and m.job_id in have.index:
+                rows.append({"job_id": m.job_id, **have.loc[m.job_id].to_dict()})
+                continue
             h, n, layers = signature(m.compile().params)
             rows.append({"job_id": m.job_id, "program": m.program, "mutation_order": m.mutation_order,
                          "n_params": n, "n_layers": layers, "signature": h})

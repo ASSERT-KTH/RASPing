@@ -2,8 +2,8 @@
 
 The manifest `raspbugs/raspbugs.jsonl.gz` has one record per benchmark mutant: job_id,
 program, mutation_order, operators, source (the mutated program), diff and the oracle's
-accuracy. RaspBugs is 847 buggy mutants of four programs (hist, most_freq, reverse,
-sort). A mutant is included if the oracle labels it buggy and its compiled output
+accuracy. RaspBugs is 805 distinct buggy mutants (847 manifest records; F59) of four
+programs (hist, most_freq, reverse, sort). A mutant is included if the oracle labels it buggy and its compiled output
 vocabulary can represent the correct outputs (docs/FINDINGS.md F6, F35). The manifest is
 produced by the generation pipeline in `raspbugs/` (see its README).
 
@@ -31,14 +31,14 @@ stratified_sample = RASPBUGS.stratified_sample
 architectures = RASPBUGS.architectures
 
 
-def shape_twins(job_id: str, same_program: bool = True) -> list[str]:
+def shape_twins(job_id: str, same_program: bool = True, history: bool = False) -> list[str]:
     """Other mutants whose compiled parameters have exactly the same names and shapes.
 
     Twins are almost always mutants of the same program. A few most_freq and reverse
     mutants share shapes across programs (7 mutants, 2 signatures); `same_program=False`
-    includes those.
+    includes those. `history=True`: twins among the records before the distinct-mutant rule (F59).
     """
-    return RASPBUGS.shape_twins(job_id, same_program)
+    return RASPBUGS.shape_twins(job_id, same_program, history)
 
 
 def compile_mutant(job_id: str, max_len: int = MAX_LEN) -> "Model":

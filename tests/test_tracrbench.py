@@ -94,9 +94,9 @@ def test_oracle_markers():
 
 def test_selection_caps_per_program_by_order():
     bm = _build_manifest()
-    rows = [{"job_id": f"{p}{i:03d}", "program": p, "mutation_order": 1 + i % 5,
+    rows = [{"job_id": f"{p}{i:03d}", "program": p, "mutation_order": 1 + i % 5, "source": f"{p}{i}",
              "representable": i % 3 != 0} for p in ("a", "b") for i in range(100)]
-    rows += [{"job_id": "c0", "program": "c", "mutation_order": 1, "representable": True}]
+    rows += [{"job_id": "c0", "program": "c", "mutation_order": 1, "source": "c", "representable": True}]
     bm.select(rows, "tracrbench")
     for p, n in (("a", 20), ("b", 20), ("c", 1)):
         sel = [r for r in rows if r["program"] == p and r["selected"]]
@@ -152,8 +152,8 @@ def test_manifest_matches_labels_and_architectures():
     from rasping import tracrbench
     from rasping.config import TRACRBENCH_DIR
 
-    ms = tracrbench.mutants()
-    assert len(ms) == len({m.job_id for m in ms}) == 1153
+    ms = tracrbench.mutants()  # distinct mutants, deduped before the per-program pick (F59)
+    assert len(ms) == len({m.job_id for m in ms}) == 1142
     per_program = collections.Counter(m.program for m in ms)
     assert set(per_program) <= {p.name for p in programs.tracrbench_programs()}
     assert len(per_program) == 58 and max(per_program.values()) == TRACRBENCH.mutants_per_program
@@ -161,7 +161,8 @@ def test_manifest_matches_labels_and_architectures():
     sel = labels[labels.selected]
     assert set(sel.job_id) == {m.job_id for m in ms}
     assert (sel.status == "BUGGY_MODEL").all() and sel.representable.all()
-    assert set(pd.read_csv(TRACRBENCH_DIR / "architectures.csv").job_id) == set(sel.job_id)
+    index = set(pd.read_csv(TRACRBENCH_DIR / "architectures.csv").job_id)  # also pre-F59 records
+    assert index == set(sel.job_id) | {m.job_id for m in tracrbench.mutants(history=True)}
 
 
 def test_launch_paths_and_mutant_table():
@@ -179,5 +180,6 @@ def test_launch_paths_and_mutant_table():
     t = mutant_table().set_index("job_id")
     assert t.loc[m.job_id, "benchmark"] == "tracrbench" and t.loc[m.job_id, "program"] == m.program
     counts = t["benchmark"].value_counts().to_dict()
-    assert counts.pop("tracrbench") == 1153 and counts.pop("raspbugs") == 847
+    assert t.groupby("benchmark")["in_benchmark"].sum()[["tracrbench", "raspbugs"]].tolist() == [1142, 805]
+    assert counts.pop("tracrbench") == 1153 + 347 and counts.pop("raspbugs") == 847  # with pre-F59 records
     assert set(counts) <= {"interpbench"}  # its own tests check its size

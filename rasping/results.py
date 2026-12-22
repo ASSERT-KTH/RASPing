@@ -78,7 +78,7 @@ def load_runs(version: str, experiment: str, name: str = "runs.csv",
     df = pd.read_csv(results_dir(version, experiment) / name)
     if with_mutant_info and "job_id" in df:
         meta = mutant_table(version)
-        drop = [c for c in ("program", "mutation_order", "benchmark") if c in df.columns]
+        drop = [c for c in ("program", "mutation_order", "benchmark", "in_benchmark", "duplicate_of") if c in df.columns]
         df = df.drop(columns=drop).merge(meta, on="job_id", how="left")
     return df
 
@@ -88,16 +88,21 @@ def mutant_table(version: str | None = None) -> pd.DataFrame:
 
     A results version can freeze its own mutant table as `results/<version>/mutants.csv`.
     v1_tmlr does: it records the submitted paper's 1,466-mutant benchmark, Dyck programs
-    included. Otherwise the table comes from the current manifests of both benchmarks
-    (RaspBugs and TracrBench; their job ids are distinct).
+    included. Otherwise the table comes from the current manifests of the benchmarks (their
+    job ids are distinct): the benchmark's mutants and the records of the manifests before
+    F59, flagged by `in_benchmark`; `duplicate_of` names the benchmark mutant with the same
+    program and source as a record outside the benchmark, if any.
     """
     frozen = results_dir(version) / "mutants.csv" if version else None
     if frozen is not None and frozen.exists():
         return pd.read_csv(frozen, usecols=["job_id", "program", "mutation_order"])
-    ms = [m for b in BENCHMARKS.values() for m in b.mutants()]
+    ms = {m.job_id: m for b in BENCHMARKS.values() for m in [*b.mutants(history=True), *b.mutants()]}
+    ms = sorted(ms.values(), key=lambda m: (m.benchmark, m.program, m.job_id))
     return pd.DataFrame({"job_id": [m.job_id for m in ms], "program": [m.program for m in ms],
                          "mutation_order": [m.mutation_order for m in ms],
-                         "benchmark": [m.benchmark for m in ms]})
+                         "benchmark": [m.benchmark for m in ms],
+                         "in_benchmark": [BENCHMARKS[m.benchmark].in_benchmark(m.job_id) for m in ms],
+                         "duplicate_of": [BENCHMARKS[m.benchmark].duplicate_of(m.job_id) for m in ms]})
 
 
 #: Experiments whose runs are written by `rasping.repair` (collected with `collect`).

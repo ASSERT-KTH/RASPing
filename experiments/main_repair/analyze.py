@@ -62,7 +62,7 @@ from rasping.tables import artifact_path, latex_table, pct, save_figure, tt, wri
 def before_accuracy(df):
     if "initial_test_accuracy" in df.columns:
         return df["initial_test_accuracy"]
-    oracle = {m.job_id: m.oracle_accuracy_50 for m in raspbugs.mutants()}
+    oracle = {m.job_id: m.oracle_accuracy_50 for m in [*raspbugs.mutants(history=True), *raspbugs.mutants()]}
     return df["job_id"].map(oracle)
 
 
@@ -178,9 +178,10 @@ def check_complete(df, base, benchmark):
 def v2(df, version, benchmark="raspbugs"):
     """Every table is written once per threshold in `config.THRESHOLDS`, tagged _99 / _100."""
     prefix = "v2_" if benchmark == "raspbugs" else f"v2_{benchmark}_"
-    df = df.assign(arm=df["init"].map(analysis.init_arm))
+    ids = {m.job_id for m in BENCHMARKS[benchmark].mutants()}  # distinct mutants only (F59)
+    df = df[df["job_id"].isin(ids)].assign(arm=lambda d: d["init"].map(analysis.init_arm))
     starts = [a for a in V2_INITS if a in set(df["arm"])] + sorted(set(df["arm"]) - set(V2_INITS))
-    base = baseline_runs(version, BASELINE_BUDGET, benchmark)
+    base = {k: b[b["job_id"].isin(ids)] for k, b in baseline_runs(version, BASELINE_BUDGET, benchmark).items()}
     check_complete(df, base, benchmark)
     cols = ["arm", "job_id", "seed", "program", "mutation_order", "test_accuracy"]
     runs = pd.concat([df[cols], *[b[cols] for b in base.values()]])
@@ -272,7 +273,7 @@ def v2_tables(pm, version, benchmark, prefix, starts, methods, base, group_keys,
     if base:
         rows = []
         for b in BASELINE_BUDGETS:
-            at = baseline_runs(version, b, benchmark)
+            at = {k: t[t["job_id"].isin(set(pm["job_id"]))] for k, t in baseline_runs(version, b, benchmark).items()}
             cols = ["arm", "job_id", "seed", "program", "mutation_order", "test_accuracy"]
             pmb = analysis.per_mutant(pd.concat([t[cols] for t in at.values()]), threshold=threshold)
             t = analysis.pass_at_1(pmb).set_index("method")
