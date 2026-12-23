@@ -393,12 +393,15 @@ class EvaluationDesign:
     runs       `runs/evaluation_<benchmark>/<program>/<job_id>/<start>_<settings>_seed_<s>/`,
                otherwise `TrainConfig`.
     GP         the GP baseline repairs the same mutants at the same seeds with
-               `GPTuningDesign`'s choice (F60), launched once that choice is made.
+               `GPTuningDesign`'s choice (F60; `results/v2/gp_tuning/runs.csv`): population
+               and tournament `gp_setting`, budget, timeout and memory rule as tuned, in
+               `runs/gp_evaluation_<benchmark>/` (`experiments/gp_evaluation/`).
     """
 
     learning_rates: tuple = (("compiled", 3e-4), ("rescaled", 3e-4), ("xavier", 1e-3))
     seeds: tuple = (1, 2, 3)
     benchmarks: tuple = ("tracrbench", "raspbugs", "interpbench")
+    gp_setting: tuple = (128, 2)
     logit_scale: float = TUNING.logit_scale
     adam_eps: float = TUNING.adam_eps
     selection: str = TUNING.selection

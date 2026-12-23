@@ -201,7 +201,8 @@ def v2(df, version, benchmark="raspbugs"):
     print(f"wrote {p.relative_to(ARTIFACTS_DIR.parent)}")
 
 
-def v2_tables(pm, version, benchmark, prefix, starts, methods, base, group_keys, threshold):
+def v2_tables(pm, version, benchmark, prefix, starts, methods, base, group_keys, threshold, budgets=True):
+    """`budgets`: also the GP/BFS pass@1 at each budget, from the v2 baseline runs."""
     tag = thr_tag(threshold)
     label = tt if benchmark == "raspbugs" else str.capitalize
     pass1_table(pm, "group", group_keys, methods, version, f"{prefix}pass1_by_group_{tag}.tex", label)
@@ -270,7 +271,7 @@ def v2_tables(pm, version, benchmark, prefix, starts, methods, base, group_keys,
         [[method_label(r.method), r.mutants, f"{r.slope:+.1f} [{r.ci_lo:+.1f}, {r.ci_hi:+.1f}]"]
          for r in tr.itertuples()]))
 
-    if base:
+    if base and budgets:
         rows = []
         for b in BASELINE_BUDGETS:
             at = {k: t[t["job_id"].isin(set(pm["job_id"]))] for k, t in baseline_runs(version, b, benchmark).items()}

@@ -1004,6 +1004,11 @@ weights and training numerics (`tests/test_golden.py`).
   spread programs in proportion to their size, so heavy programs do not fill one GPU (F54).
 - **Exposure to report:** 92 of the 805 RaspBugs evaluation mutants were in the init pilot,
   which chose the starts and the patience (F2); RaspBugs is reported with and without them.
+- **GP evaluation (Dec 23, 2026):** GP at the tuned population 128, tournament 2
+  (`EvaluationDesign.gp_setting`, pinned by a test against `results/v2/gp_tuning/runs.csv`)
+  on the same evaluation mutants at seeds 1-3, budget 5,000, one CPU job per run
+  (`experiments/gp_evaluation/`; TracrBench: 3,042 runs, ~1,200 CPU-h). Runs with a worker
+  killed below 128 GB are rerun with `--rerun-killed --mem-gb 128` (F60 memory rule).
 - **Analysis:** `experiments/evaluation/analyze.py` checks every evaluation mutant x start x
   seed, writes the main tables under `eval_<benchmark>_`, and (context only) compares each
   start with its untuned v2 runs on the mutants that have both. Tuned GP joins once its
