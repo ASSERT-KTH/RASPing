@@ -971,6 +971,29 @@ weights and training numerics (`tests/test_golden.py`).
   evaluation runs GP with the chosen setting on the same evaluation mutants as GBPR.
 - **Invalidates:** nothing yet; GBPR-vs-GP comparisons built on the untuned v2 GP runs.
 
+### F61 — Tuned evaluation: the choice after F59, and the evaluation design — `decision`
+- **Tuning result (Dec 23, 2026; the 1,740 runs the choice counts, of the 2,505 of stage "full" in
+  `results/v2/tuning/runs.csv`, which include the 51 first-draw mutants replaced in F59):** on
+  the redrawn 116 tuning mutants (F59) the registered choice (F57, F58) gives compiled 3e-4
+  (101/116 with 0 validation errors), rescaled **3e-4** (116/116; it was 1e-3 with 114 before
+  the redraw, and 1e-3 still has 114) and xavier 1e-3 (116/116, fewest median epochs among
+  the three rates at 116). No start chose the largest rate (3e-3), so the edge rule ends the
+  search. Rescaled and xavier are on a plateau: 3e-4 to 1e-3 reach 114-116 for both.
+- **Evaluation design (decided Dec 23, 2026 by the user, before any evaluation run;
+  `config.EvaluationDesign`, `experiments/evaluation/`):** each start at its chosen rate,
+  selection `val_errors`, T = 1, eps 1e-8, on `tuning.evaluation_mutants`: TracrBench 1,014,
+  RaspBugs 805, InterpBench 326; seeds 1, 2, 3, the user's choice, a `deviation` from the
+  `V2_SEEDS` (0, 1, 2) that F57 registered (the evaluation mutants share no source with a
+  tuning mutant, so either set is sound); 19,305 runs in `runs/evaluation_<benchmark>/`.
+  GP repairs the same mutants at the same seeds with its tuned setting (F60). Packed jobs
+  spread programs in proportion to their size, so heavy programs do not fill one GPU (F54).
+- **Exposure to report:** 92 of the 805 RaspBugs evaluation mutants were in the init pilot,
+  which chose the starts and the patience (F2); RaspBugs is reported with and without them.
+- **Still to do:** an analysis of these runs (`experiments/main_repair/analyze.py` checks the
+  benchmark's full mutant set at `V2_SEEDS` and reads the untuned GP).
+- **Invalidates:** nothing; the untuned v2 main runs (lr 1e-4 for every start, seeds 0-2)
+  become the pre-tuning results.
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

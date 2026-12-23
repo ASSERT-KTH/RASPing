@@ -303,7 +303,8 @@ class TuningDesign:
                is reported as at the edge). The smallest rate is never extended: 3e-5 was
                below 1e-4 on (1) for every start.
     evaluation each start repairs with its chosen learning rate; every other setting as above,
-               seeds `V2_SEEDS`. TracrBench results exclude the tuning mutants; RaspBugs and
+               seeds `V2_SEEDS` (amended Dec 23, 2026, F61: seeds 1, 2, 3,
+               `EvaluationDesign`). TracrBench results exclude the tuning mutants; RaspBugs and
                InterpBench (no mutant used in tuning) test whether the choice transfers.
     """
 
@@ -369,3 +370,35 @@ class GPTuningDesign:
 
 
 GP_TUNING = GPTuningDesign()
+
+
+@dataclass(frozen=True)
+class EvaluationDesign:
+    """The tuned evaluation (Dec 23, 2026; F61), fixed before any of its runs.
+
+    mutants    `tuning.evaluation_mutants(benchmark)`: TracrBench minus every mutant tuned
+               on (1,014), RaspBugs (805) and InterpBench (326) in full.
+    starts     each start with the learning rate `TuningDesign`'s choice gave it on the 116
+               tuning mutants (`learning_rates`; `results/v2/tuning/runs.csv`): compiled 3e-4,
+               rescaled 3e-4, xavier 1e-3. Logit scale, Adam eps and selection as tuned.
+    seeds      `seeds` = 1, 2, 3 (the user's choice before any evaluation run; F57 had
+               registered `V2_SEEDS` = 0, 1, 2), none of them a tuning seed; results are
+               pass@1 over the seeds.
+    runs       `runs/evaluation_<benchmark>/<program>/<job_id>/<start>_<settings>_seed_<s>/`,
+               otherwise `TrainConfig`.
+    GP         the GP baseline repairs the same mutants at the same seeds with
+               `GPTuningDesign`'s choice (F60), launched once that choice is made.
+    """
+
+    learning_rates: tuple = (("compiled", 3e-4), ("rescaled", 3e-4), ("xavier", 1e-3))
+    seeds: tuple = (1, 2, 3)
+    benchmarks: tuple = ("tracrbench", "raspbugs", "interpbench")
+    logit_scale: float = TUNING.logit_scale
+    adam_eps: float = TUNING.adam_eps
+    selection: str = TUNING.selection
+
+    def experiment(self, benchmark: str) -> str:
+        return f"evaluation_{benchmark}"
+
+
+EVALUATION = EvaluationDesign()
