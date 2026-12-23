@@ -1,0 +1,93 @@
+"""Tuned evaluation results (`config.EvaluationDesign`, F61).
+
+    python -m rasping.results collect evaluation_tracrbench --version v2
+    python experiments/evaluation/analyze.py --version v2 --benchmark tracrbench
+
+Reads results/<version>/evaluation_<benchmark>/runs.csv. The runs must be complete: every
+evaluation mutant (`tuning.evaluation_mutants`) has every start x seed. Writes the main
+repair tables (`experiments/main_repair/analyze.py: v2_tables`) under the prefix
+`eval_<benchmark>_`, at each threshold in `config.THRESHOLDS`.
+
+Context, not a registered comparison: on the evaluation mutants that also have the untuned v2
+runs (every start at lr 1e-4, seeds 0-2; `results/<version>/<benchmark>_repair`), pass@1 of each
+start tuned vs untuned, paired by mutant (`eval_<benchmark>_tuned_vs_untuned.csv`).
+"""
+
+import importlib.util
+
+import click
+import pandas as pd
+
+from rasping import analysis, tuning
+from rasping.benchmarks import REPAIR_EXPERIMENT
+from rasping.config import EVALUATION, REPO_ROOT, THRESHOLDS, V2_SEEDS
+from rasping.results import load_runs, results_dir
+from rasping.tables import artifact_path
+
+_spec = importlib.util.spec_from_file_location("main_repair_analyze", REPO_ROOT / "experiments/main_repair/analyze.py")
+main_repair = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(main_repair)
+
+COLS = ["arm", "job_id", "seed", "program", "mutation_order", "test_accuracy"]
+STARTS = [s for s, _ in EVALUATION.learning_rates]
+
+
+def evaluation_runs(df: pd.DataFrame, benchmark: str) -> pd.DataFrame:
+    """The design's runs of the evaluation mutants, checked complete; arm = start."""
+    ids = [m.job_id for m in tuning.evaluation_mutants(benchmark)]
+    lrs = dict(EVALUATION.learning_rates)
+    keep = (df["job_id"].isin(ids) & df["seed"].isin(EVALUATION.seeds)
+            & (df["cfg_selection"] == EVALUATION.selection) & (df["logit_scale"] == EVALUATION.logit_scale)
+            & (df["adam_eps"] == EVALUATION.adam_eps)
+            & [abs(lr - lrs.get(i, -1)) <= 1e-12 * lr for i, lr in zip(df["init"], df["cfg_learning_rate"])])
+    out = df[keep].assign(arm=lambda d: d["init"])
+    analysis.check_complete(out, ids, STARTS, list(EVALUATION.seeds))
+    return out
+
+
+def tuned_vs_untuned(ev: pd.DataFrame, untuned: pd.DataFrame, threshold: float) -> pd.DataFrame:
+    """Per start: pass@1 tuned and untuned on the mutants complete in both, and the paired
+    difference with CIs over mutants and over programs."""
+    u = untuned[untuned["seed"].isin(V2_SEEDS) & untuned["init"].isin(STARTS)
+                & untuned["job_id"].isin(set(ev["job_id"]))].assign(arm=lambda d: d["init"] + " untuned")
+    n = u.groupby("job_id")[["init", "seed"]].apply(lambda g: len(set(zip(g["init"], g["seed"]))))
+    both = set(n[n == len(STARTS) * len(V2_SEEDS)].index)
+    pm = analysis.per_mutant(pd.concat([ev[COLS], u[COLS]])[lambda d: d["job_id"].isin(both)], threshold=threshold)
+    rows = []
+    for s in STARTS:
+        c = analysis.paired_difference_clustered(pm, s, f"{s} untuned")
+        p = analysis.pass_at_1(pm, methods=[s, f"{s} untuned"]).set_index("method")["pass1"]
+        rows.append({"start": s, "threshold": threshold, "mutants": c["mutants"], "programs": c["programs"],
+                     "tuned": p[s], "untuned": p[f"{s} untuned"], **{k: c[k] for k in
+                     ("diff", "ci_lo", "ci_hi", "cl_lo", "cl_hi", "programs_a_better", "programs_b_better")}})
+    return pd.DataFrame(rows)
+
+
+@click.command()
+@click.option("--version", default="v2", show_default=True)
+@click.option("--benchmark", type=click.Choice(EVALUATION.benchmarks), required=True)
+def main(version, benchmark):
+    ev = evaluation_runs(load_runs(version, EVALUATION.experiment(benchmark)), benchmark)
+    prefix = f"eval_{benchmark}_"
+    group_of, group_keys = main_repair.groups(benchmark)
+    print(f"evaluation {benchmark}: {ev['job_id'].nunique()} mutants of {ev['program'].nunique()} programs; "
+          f"starts {dict(EVALUATION.learning_rates)}, seeds {list(EVALUATION.seeds)}")
+    summaries = []
+    for threshold in THRESHOLDS:
+        pm = analysis.per_mutant(ev[COLS], threshold=threshold)
+        pm["group"] = pm["program"].map(group_of)
+        summaries.append(main_repair.v2_tables(pm, version, benchmark, prefix, STARTS, STARTS, {}, group_keys,
+                                               threshold).assign(threshold=threshold))
+    p = artifact_path(version, "tables", f"{prefix}summary.csv")
+    pd.concat(summaries).to_csv(p, index=False, float_format="%.3f")
+
+    if (results_dir(version, REPAIR_EXPERIMENT[benchmark]) / "runs.csv").exists():
+        untuned = load_runs(version, REPAIR_EXPERIMENT[benchmark])
+        t = pd.concat([tuned_vs_untuned(ev, untuned, th) for th in THRESHOLDS])
+        print("\ntuned (seeds 1-3) vs untuned (lr 1e-4, seeds 0-2), paired on the mutants with both:")
+        print(t.to_markdown(index=False, floatfmt=".1f"))
+        t.to_csv(artifact_path(version, "tables", f"{prefix}tuned_vs_untuned.csv"), index=False, float_format="%.3f")
+
+
+if __name__ == "__main__":
+    main()

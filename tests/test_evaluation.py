@@ -59,3 +59,46 @@ def test_commands(benchmark, n):
     prog = [ev[c[4]].program for c in cmds]
     worst = max(max(pd.Series(prog[i:i + 16]).value_counts()) for i in range(0, len(prog), 16))
     assert worst <= (2 if benchmark != "raspbugs" else 7)  # RaspBugs: most_freq is 273/805
+
+
+def _analyze():
+    spec = importlib.util.spec_from_file_location("evaluation_analyze", REPO_ROOT / "experiments/evaluation/analyze.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _fake_runs(mutants, starts_lrs, seeds, acc=lambda i, s, seed: 1.0):
+    rows = []
+    for i, m in enumerate(mutants):
+        for s, lr in starts_lrs:
+            for seed in seeds:
+                rows.append({"job_id": m.job_id, "program": m.program, "mutation_order": m.mutation_order,
+                             "init": s, "seed": seed, "cfg_learning_rate": lr, "cfg_selection": EVALUATION.selection,
+                             "logit_scale": EVALUATION.logit_scale, "adam_eps": EVALUATION.adam_eps,
+                             "test_accuracy": acc(i, s, seed)})
+    return pd.DataFrame(rows)
+
+
+def test_analysis_keeps_the_design_and_refuses_incomplete_runs():
+    mod = _analyze()
+    ev = tuning.evaluation_mutants("interpbench")
+    df = _fake_runs(ev, EVALUATION.learning_rates, EVALUATION.seeds)
+    other = pd.concat([_fake_runs(ev[:5], [("compiled", 1e-4)], [1]),            # another learning rate
+                       _fake_runs(ev[:5], EVALUATION.learning_rates, [0])])      # another seed
+    got = mod.evaluation_runs(pd.concat([df, other]), "interpbench")
+    assert len(got) == len(df) and set(got["arm"]) == set(mod.STARTS)
+    with pytest.raises(ValueError):
+        mod.evaluation_runs(df.iloc[1:], "interpbench")
+
+
+def test_tuned_vs_untuned_pairs_on_shared_mutants():
+    mod = _analyze()
+    ev = tuning.evaluation_mutants("interpbench")
+    tuned = mod.evaluation_runs(_fake_runs(ev, EVALUATION.learning_rates, EVALUATION.seeds), "interpbench")
+    # untuned: only the first 100 mutants, all failing; one of them misses a seed (dropped)
+    un = _fake_runs(ev[:100], [(s, 1e-4) for s in mod.STARTS], (0, 1, 2), acc=lambda i, s, seed: 0.0)
+    un = un.iloc[1:]
+    t = mod.tuned_vs_untuned(tuned, un, 1.0)
+    assert list(t["start"]) == mod.STARTS and (t["mutants"] == 99).all()
+    assert (t["tuned"] == 100).all() and (t["untuned"] == 0).all() and (t["diff"] == 100).all()
