@@ -965,6 +965,14 @@ weights and training numerics (`tests/test_golden.py`).
   (`tuning.next_gp_extension`). 128 is the upper population edge: generation 0 tries up to
   20 x population mutants of the mutant (2,560 of 5,000 programs at 128), so larger
   populations could spend the budget before evolving on mutants with few neighbours.
+- **Amendment (Dec 23, 2026, decided by the user before the choice was seen):** one tuning
+  mutant (b0345fdd, increment_to_multiple_of_three, `3 ** (x + 4)`) had candidate
+  evaluations OOM-killed in 13 of its 15 runs at 32 GB; rerun at 128 GB (array 18827077),
+  8 still had kills (peak RSS 128 GB), since its mutations build ever larger powers. A
+  candidate killed at `GPTuningDesign.kill_limit_gb` (128) now counts as unbuildable, like
+  one over the timeout; below it the run is still rerun. `run.py` records the job's memory
+  limit (`mem_limit_gb`); the 13 rerun records were given 128 by hand (sacct of 18827077:
+  ReqMem 128G), their 32 GB first runs are kept in `runs/gp_tuning/killed_32gb/`.
 - **Review (before launch):** `run.py` crashed on a GP `failed_to_initialize` result (no
   `best_source`) and wrote no record; it now writes the record with `val_error`
   "no_program". The launcher defaults to the CPU partition. The

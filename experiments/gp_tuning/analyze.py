@@ -15,7 +15,7 @@ from rasping.baselines import records
 from rasping.config import GP_TUNING, RUNS_DIR
 from rasping.results import results_dir
 
-FIELDS = ("population_size", "tournament_k", "eval_timeout", "val_acc", "val_error")
+FIELDS = ("population_size", "tournament_k", "eval_timeout", "val_acc", "val_error", "mem_limit_gb")
 
 
 def collect(design=GP_TUNING) -> pd.DataFrame:

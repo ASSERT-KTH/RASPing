@@ -338,6 +338,11 @@ class GPTuningDesign:
                Each record adds `val_acc`: the validation accuracy of the program GP
                returns (best training fitness), computed after the search, which never sees
                the validation split.
+    memory     (amended Dec 23, 2026, before the choice was seen; F60) a run with a candidate
+               evaluation killed for memory (F37) is rerun with more memory, up to
+               `kill_limit_gb`; a candidate killed at that limit counts as unbuildable, like
+               one over the 30 s timeout (one tuning mutant's mutations reach huge powers,
+               `3 ** (x + 4)`, that no memory limit holds).
     choice     made only once every run of the grid exists (a run that fails is rerun
                unchanged). The config with (1) the most mutants whose returned program gets
                every validation sequence right (`val_acc == 1`), then (2) the most with
@@ -363,6 +368,7 @@ class GPTuningDesign:
     extension_population_sizes: tuple = (4,)
     extension_tournament_ks: tuple = (8,)
     v1_setting: tuple = (16, 3)
+    kill_limit_gb: int = 128
     budget: int = BASELINE_BUDGET
     eval_timeout: float = 30.0
     seed: int = 0

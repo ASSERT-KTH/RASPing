@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 import click
@@ -74,6 +75,8 @@ def main(method, job_id, budget, population_size, tournament_k, seed, max_depth,
                                                 timeout=eval_timeout)
         except CandidateError as e:
             result["val_acc"], result["val_error"] = None, e.kind
+    if os.environ.get("SLURM_MEM_PER_NODE"):  # MB; a killed worker means more at this limit (F37)
+        result["mem_limit_gb"] = int(os.environ["SLURM_MEM_PER_NODE"]) / 1024
     out = out or run_dir(method, budget, runs_dir, mutant.benchmark) / f"{job_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".json.tmp")

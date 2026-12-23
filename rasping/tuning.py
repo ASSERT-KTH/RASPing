@@ -241,8 +241,8 @@ def choose_gp(runs, design: GPTuningDesign = GP_TUNING):
     smallest population, then the smallest tournament. `runs` has one row per record (`job_id`,
     `population_size`, `tournament_k`, `budget`, `seed`, `eval_timeout`, `val_acc`,
     `num_programs`, `test_acc`, `num_killed`). Raises if the grid is incomplete or a run had a
-    worker killed (F37: rerun it with more memory) or a validation evaluation killed or timed
-    out; a returned program that fails to build on validation, or no program at all
+    worker killed below `kill_limit_gb` (F37: rerun it with more memory) or a validation
+    evaluation killed (below the limit) or timed out; a returned program that fails to build on validation, or no program at all
     (`val_error` "error" or "no_program"), counts as not repaired."""
     import pandas as pd
 
@@ -250,12 +250,18 @@ def choose_gp(runs, design: GPTuningDesign = GP_TUNING):
               & (runs["eval_timeout"] == design.eval_timeout)].copy()
     ids = {m.job_id for m in all_tuning_mutants()}
     df = df[df["job_id"].isin(ids)]  # runs of other mutants do not count
-    if "num_killed" in df and (df["num_killed"].fillna(0) > 0).any():
-        bad = df.loc[df["num_killed"].fillna(0) > 0, ["job_id", "population_size", "tournament_k"]]
-        raise ValueError(f"{len(bad)} runs had workers killed (F37); rerun them with more memory:\n{bad}")
-    # A validation evaluation killed (F37) or timed out says nothing about the program: rerun.
-    if "val_error" in df and df["val_error"].isin(["killed", "timeout"]).any():
-        bad = df.loc[df["val_error"].isin(["killed", "timeout"]), ["job_id", "population_size", "tournament_k", "val_error"]]
+    # A worker killed for memory (F37) below the design's limit: rerun with more memory. At the
+    # limit, the killed candidate counts as unbuildable (GPTuningDesign, memory).
+    mem = df["mem_limit_gb"] if "mem_limit_gb" in df else pd.Series(float("nan"), index=df.index)
+    below = ~(mem.astype(float) >= design.kill_limit_gb)
+    if "num_killed" in df and ((df["num_killed"].fillna(0) > 0) & below).any():
+        bad = df.loc[(df["num_killed"].fillna(0) > 0) & below, ["job_id", "population_size", "tournament_k"]]
+        raise ValueError(f"{len(bad)} runs had workers killed (F37) below {design.kill_limit_gb} GB; "
+                         f"rerun them with --mem-gb {design.kill_limit_gb}:\n{bad}")
+    # A validation evaluation killed (F37, below the limit) or timed out says nothing about the program: rerun.
+    vbad = df["val_error"].eq("timeout") | (df["val_error"].eq("killed") & below) if "val_error" in df else None
+    if vbad is not None and vbad.any():
+        bad = df.loc[vbad, ["job_id", "population_size", "tournament_k", "val_error"]]
         raise ValueError(f"{len(bad)} runs' validation evaluation was killed or timed out; delete and rerun them:\n{bad}")
     rows = []
     for p, k in gp_configs(design):

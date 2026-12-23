@@ -80,6 +80,11 @@ def test_choice_refuses_incomplete_or_killed_and_ignores_other_runs():
     killed.loc[0, "num_killed"] = 2
     with pytest.raises(ValueError, match="killed"):
         tuning.choose_gp(killed)
+    killed["mem_limit_gb"] = 32.0
+    with pytest.raises(ValueError, match="killed"):
+        tuning.choose_gp(killed)
+    killed.loc[0, "mem_limit_gb"] = GP_TUNING.kill_limit_gb  # killed at the limit: unbuildable, accepted
+    assert tuning.choose_gp(killed).equals(tuning.choose_gp(runs))
     ev = tuning.evaluation_mutants()[0].job_id
     other = pd.concat([runs.iloc[:15].assign(job_id=ev, val_acc=1.0),
                        runs.iloc[:15].assign(seed=1, val_acc=1.0),
@@ -114,6 +119,12 @@ def test_validation_failures_rerun_or_count_as_not_repaired():
         bad.loc[0, ["val_acc", "val_error"]] = [None, kind]
         with pytest.raises(ValueError, match="killed or timed out"):
             tuning.choose_gp(bad)
+    at_limit = runs.assign(mem_limit_gb=float(GP_TUNING.kill_limit_gb))
+    at_limit.loc[0, ["val_acc", "val_error"]] = [None, "killed"]
+    tuning.choose_gp(at_limit)  # killed at the limit counts as not repaired
+    at_limit.loc[0, "val_error"] = "timeout"
+    with pytest.raises(ValueError, match="killed or timed out"):
+        tuning.choose_gp(at_limit)
     ok = runs.copy()
     ok.loc[0, ["val_acc", "val_error"]] = [None, "no_program"]
     c = tuning.choose_gp(ok)
