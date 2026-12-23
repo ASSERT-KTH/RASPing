@@ -41,6 +41,10 @@ def main(version):
     print(f"\nchosen: population {r.population_size}, tournament {r.tournament_k}")
     ext = tuning.next_gp_extension(c)
     print(f"edge rule: add {ext} and rerun the choice" if ext else "edge rule: the search is done")
+    at = [n for n, v, grid in (("population", r.population_size, GP_TUNING.population_sizes),
+                               ("tournament", r.tournament_k, GP_TUNING.tournament_ks)) if v in (min(grid), max(grid))]
+    if not ext and at:
+        print(f"note: the choice is at the edge of the grid in {', '.join(at)}; report it as such")
     rows = [[x.population_size, x.tournament_k, x.val_100, x.val_99, f"{x.median_programs:.0f}",
              x.test_100, x.test_99, "*" if x.chosen else ""] for x in c.itertuples()]
     tables.write_table(version, "gp_tuning_choice.tex", tables.latex_table(

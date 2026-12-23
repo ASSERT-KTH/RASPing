@@ -973,6 +973,13 @@ weights and training numerics (`tests/test_golden.py`).
   one over the timeout; below it the run is still rerun. `run.py` records the job's memory
   limit (`mem_limit_gb`); the 13 rerun records were given 128 by hand (sacct of 18827077:
   ReqMem 128G), their 32 GB first runs are kept in `runs/gp_tuning/killed_32gb/`.
+- **Result (Dec 23, 2026; `results/v2/gp_tuning/runs.csv`):** population 128, tournament 2:
+  101/116 tuning mutants with validation accuracy 1 (128/5 also 101, more programs; 128/3
+  100), against 73 for the v1 setting (16, 3) and 64-66 at population 8. Repair rises with
+  the population across the whole grid and the choice sits at its registered upper edge
+  (128; no extension above it, see edges), so GP might do better still with larger
+  populations: report it as at the edge. For comparison, GBPR on the same 116: compiled
+  101, rescaled 116, xavier 116 (F61). Validation and test agree on every row.
 - **Review (before launch):** `run.py` crashed on a GP `failed_to_initialize` result (no
   `best_source`) and wrote no record; it now writes the record with `val_error`
   "no_program". The launcher defaults to the CPU partition. The
