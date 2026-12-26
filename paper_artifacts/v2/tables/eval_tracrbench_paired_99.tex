@@ -1,0 +1,12 @@
+\begin{tabular}{lrrrrr}
+\toprule
+Difference (points) & Attention & Elementwise & All & Better (a/b) & Sign test $p$ \\
+\midrule
+GBPR (compiled) $-$ GBPR (xavier) & -20.7 [-23.3, -18.1] & +0.0 [+0.0, +0.0] & -13.1 [-14.8, -11.4] & 0/219 & 2.4e-66 \\
+GBPR (rescaled) $-$ GBPR (xavier) & -0.5 [-1.0, -0.1] & +0.0 [+0.0, +0.0] & -0.3 [-0.7, -0.1] & 0/6 & 0.031 \\
+GBPR (rescaled) $-$ GBPR (compiled) & +20.1 [+17.6, +22.7] & +0.0 [+0.0, +0.0] & +12.8 [+11.0, +14.5] & 218/3 & 1.1e-60 \\
+GBPR (compiled) $-$ GP & +3.6 [-0.2, +7.4] & +7.9 [+5.6, +10.4] & +5.2 [+2.6, +7.7] & 223/158 & 0.001 \\
+GBPR (rescaled) $-$ GP & +23.8 [+20.9, +26.7] & +7.9 [+5.6, +10.4] & +17.9 [+15.9, +20.0] & 266/2 & 1.5e-76 \\
+GBPR (xavier) $-$ GP & +24.3 [+21.4, +27.3] & +7.9 [+5.6, +10.4] & +18.3 [+16.2, +20.3] & 266/0 & 1.7e-80 \\
+\bottomrule
+\end{tabular}

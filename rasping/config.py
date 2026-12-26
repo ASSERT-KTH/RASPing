@@ -143,6 +143,10 @@ THRESHOLDS = (0.99, 1.0)
 #: (pass@1 82 vs 86; equal on most_freq, worse on hist), and its pilot results stay in
 #: the appendix.
 V2_INITS = ("compiled", "xavier", "rescaled")
+#: The init pilot's RaspBugs sample: per program, sample seed (`raspbugs.stratified_sample`,
+#: drawn from the manifest before F59). 92 of its 100 mutants are RaspBugs evaluation mutants
+#: (F61), so RaspBugs is also reported without them.
+INIT_PILOT_SAMPLE = (25, 0)
 V2_SEEDS = (0, 1, 2)
 
 #: Symbolic baselines (GP, BFS): v2 budget in evaluated programs, chosen from a

@@ -180,3 +180,12 @@ def test_gp_runs_filter_and_memory_rule():
     assert len(mod.gp_runs(killed, "interpbench")) == len(df)
     with pytest.raises(ValueError):
         mod.gp_runs(df.iloc[1:], "interpbench")
+
+
+def test_init_pilot_ids_overlap_raspbugs_evaluation():
+    """The init pilot drew 25 mutants per RaspBugs program; 92 of them are evaluation mutants (F61)."""
+    from rasping import tuning
+
+    pilot = tuning.init_pilot_ids()
+    assert len(pilot) == 100
+    assert len(pilot & {m.job_id for m in tuning.evaluation_mutants("raspbugs")}) == 92

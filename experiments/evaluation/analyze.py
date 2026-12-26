@@ -15,6 +15,9 @@ setting; a run with a worker killed below `GPTuningDesign.kill_limit_gb` must be
 Context, not a registered comparison: on the evaluation mutants that also have the untuned v2
 runs (every start at lr 1e-4, seeds 0-2; `results/<version>/<benchmark>_repair`), pass@1 of each
 start tuned vs untuned, paired by mutant (`eval_<benchmark>_tuned_vs_untuned.csv`).
+
+RaspBugs only: the same tables without the init pilot's mutants (`tuning.init_pilot_ids`, F61),
+under the prefix `eval_raspbugs_nopilot_`.
 """
 
 import importlib.util
@@ -89,6 +92,18 @@ def tuned_vs_untuned(ev: pd.DataFrame, untuned: pd.DataFrame, threshold: float) 
     return pd.DataFrame(rows)
 
 
+def write_tables(ev, base, version, benchmark, prefix, group_of, group_keys):
+    """The main repair tables of these runs at each threshold, and `<prefix>summary.csv`."""
+    summaries = []
+    for threshold in THRESHOLDS:
+        pm = analysis.per_mutant(pd.concat([ev[COLS], *[b[COLS] for b in base.values()]]), threshold=threshold)
+        pm["group"] = pm["program"].map(group_of)
+        summaries.append(main_repair.v2_tables(pm, version, benchmark, prefix, STARTS, STARTS + list(base), base,
+                                               group_keys, threshold, budgets=False).assign(threshold=threshold))
+    pd.concat(summaries).to_csv(artifact_path(version, "tables", f"{prefix}summary.csv"), index=False,
+                                float_format="%.3f")
+
+
 @click.command()
 @click.option("--version", default="v2", show_default=True)
 @click.option("--benchmark", type=click.Choice(EVALUATION.benchmarks), required=True)
@@ -102,20 +117,18 @@ def main(version, benchmark):
     group_of, group_keys = main_repair.groups(benchmark)
     print(f"evaluation {benchmark}: {ev['job_id'].nunique()} mutants of {ev['program'].nunique()} programs; "
           f"starts {dict(EVALUATION.learning_rates)}, seeds {list(EVALUATION.seeds)}")
-    summaries = []
-    for threshold in THRESHOLDS:
-        pm = analysis.per_mutant(pd.concat([ev[COLS], *[b[COLS] for b in base.values()]]), threshold=threshold)
-        pm["group"] = pm["program"].map(group_of)
-        summaries.append(main_repair.v2_tables(pm, version, benchmark, prefix, STARTS, STARTS + list(base), base,
-                                               group_keys, threshold, budgets=False).assign(threshold=threshold))
-    p = artifact_path(version, "tables", f"{prefix}summary.csv")
-    pd.concat(summaries).to_csv(p, index=False, float_format="%.3f")
+    write_tables(ev, base, version, benchmark, prefix, group_of, group_keys)
+    if benchmark == "raspbugs":
+        pilot = tuning.init_pilot_ids()
+        print(f"\nsensitivity: without the {len(set(ev['job_id']) & pilot)} init-pilot mutants (F61)")
+        write_tables(ev[~ev["job_id"].isin(pilot)], {k: b[~b["job_id"].isin(pilot)] for k, b in base.items()},
+                     version, benchmark, f"eval_{benchmark}_nopilot_", group_of, group_keys)
 
     if (results_dir(version, REPAIR_EXPERIMENT[benchmark]) / "runs.csv").exists():
         untuned = load_runs(version, REPAIR_EXPERIMENT[benchmark])
         t = pd.concat([tuned_vs_untuned(ev, untuned, th) for th in THRESHOLDS])
         print("\ntuned (seeds 1-3) vs untuned (lr 1e-4, seeds 0-2), paired on the mutants with both:")
-        print(t.to_markdown(index=False, floatfmt=".1f"))
+        print(t.to_markdown(index=False, floatfmt=[".2f" if c == "threshold" else ".1f" for c in t.columns]))
         t.to_csv(artifact_path(version, "tables", f"{prefix}tuned_vs_untuned.csv"), index=False, float_format="%.3f")
 
 

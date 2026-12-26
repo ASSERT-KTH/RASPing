@@ -11,8 +11,8 @@ from dataclasses import dataclass
 
 from rasping import programs
 from rasping.benchmarks import TRACRBENCH, Mutant
-from rasping.config import (GP_TUNING, THRESHOLDS, TUNING, TUNING_PILOT, GPTuningDesign, TrainConfig,
-                            TuningDesign, TuningPilot)
+from rasping.config import (GP_TUNING, INIT_PILOT_SAMPLE, PROGRAMS, THRESHOLDS, TUNING, TUNING_PILOT, GPTuningDesign,
+                            TrainConfig, TuningDesign, TuningPilot)
 
 
 def rank(salt: str, key: str) -> str:
@@ -51,6 +51,17 @@ def pilot_mutants(design: TuningPilot = TUNING_PILOT) -> list[Mutant]:
     (F59), so they are the mutants the pilots ran."""
     tm = tuning_mutants(design.salt, history=True)
     return [tm[p][i % 2] for i, p in enumerate(pilot_programs(design))]
+
+
+
+def init_pilot_ids() -> set[str]:
+    """Job ids of the RaspBugs init pilot's 100 mutants (`config.INIT_PILOT_SAMPLE`, drawn as
+    `experiments/init_pilot/launch.py` drew them, before F59). They chose the starts and the
+    patience (F2), so RaspBugs is also reported without them (F61)."""
+    from rasping import raspbugs
+
+    n, seed = INIT_PILOT_SAMPLE
+    return {j for p in PROGRAMS for j in raspbugs.stratified_sample(p, n, seed, history=True)}
 
 
 @dataclass(frozen=True)

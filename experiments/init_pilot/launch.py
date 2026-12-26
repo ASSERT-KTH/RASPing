@@ -39,7 +39,7 @@ import click
 import numpy as np
 
 from rasping import cluster, raspbugs
-from rasping.config import PROGRAMS, RUNS_DIR, V1_EARLY_STOPPING_PATIENCE
+from rasping.config import INIT_PILOT_SAMPLE, PROGRAMS, RUNS_DIR, V1_EARLY_STOPPING_PATIENCE
 
 ARMS = ("compiled", "xavier", "rescaled", "shuffled", "soft:50", "soft:30", "soft:10", "from")
 
@@ -54,8 +54,8 @@ def pick_twin(job_id: str, seed: int) -> str | None:
 
 
 @click.command()
-@click.option("--n-per-program", default=25, show_default=True)
-@click.option("--sample-seed", default=0, show_default=True)
+@click.option("--n-per-program", default=INIT_PILOT_SAMPLE[0], show_default=True)
+@click.option("--sample-seed", default=INIT_PILOT_SAMPLE[1], show_default=True)
 @click.option("--seed", "seeds", type=int, multiple=True, default=(0,), show_default=True)
 @click.option("--arm", "arms", multiple=True, default=ARMS, show_default=True,
               type=click.Choice(ARMS))

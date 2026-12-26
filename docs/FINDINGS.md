@@ -1015,6 +1015,39 @@ weights and training numerics (`tests/test_golden.py`).
   evaluation runs.
 - **Invalidates:** nothing; the untuned v2 main runs (lr 1e-4 for every start, seeds 0-2)
   become the pre-tuning results.
+- **Running notes (Dec 24-25, 2026):**
+  - GBPR runs that ran out of GPU memory at pack 8 were rerun at pack 4 (F54): 5 on
+    TracrBench (`swap_min_max`, `swap_odd_index`), 29 on RaspBugs, none on InterpBench.
+  - GP memory kills at 32 GB were rerun at 128 GB: 12 on TracrBench (all
+    `increment_to_multiple_of_three`, 7 killed again at 128 GB and kept under the rule), 1 on
+    RaspBugs (`sort`), 2 on InterpBench (`case_22`).
+  - Kill count vs Slurm: every GP job Slurm marked FAILED has a record with `num_killed > 0`,
+    except one InterpBench rerun at 128 GB (`case_22`, job 1e511261, seed 1, array
+    18873391_0). Slurm reported an `oom_kill` event, but the record has `num_killed = 0`,
+    `status = success_early` and test 1.0. `evaluate_with_timeout` counts a kill only when the
+    worker's exit code is a signal and the result queue is empty. A worker killed after it
+    queued its result, or one killed while it was being terminated for a timeout, is counted
+    as a success or as a timeout instead. At 128 GB a killed candidate counts as unbuildable
+    anyway, so the outcome is unchanged; the record stands. `open`.
+  - The printed tuned-vs-untuned table rounded threshold 0.99 to "1.0"; the CSV was right.
+    Fixed (per-column format).
+
+### F62 — InterpBench case_14: a test output that never occurs in training — `open` (found after the evaluation)
+- **Evidence (Dec 25, 2026, from the tuned evaluation):** every GBPR run on case_14 (count
+  of 'a') reaches at most 2,951/2,952 on test (0.9997), at every start and seed, so its
+  pass@1 at 1.0 is 0 for all three starts. At 0.99, xavier is 100. GP, which runs the program
+  symbolically, has 100. The test split has one input with nine 'a's (output 9). No training
+  example has output 9: the training counts go up to 8. A trained model has never been shown
+  that output. Rule 2 (the compiled correct program matches `rasp.evaluate` on every test
+  example) holds, so the benchmark rules did not catch it.
+- **Scan of all three benchmarks:** case_14 is the only program with a test output value that
+  is missing from training. TracrBench `element_divide` and InterpBench `case_09` each have
+  one test example with a value that occurs in training, but never at that position.
+  Neither caps repair: both programs reach 98-100 at 1.0.
+- **Consequence:** at threshold 1.0, InterpBench GBPR loses case_14's 20 mutants (6.1 points of
+  pass@1, 1/17 of the macro average) for a reason unrelated to repair. The rules were fixed
+  before the results, so case_14 stays in the benchmark. Whether to report a sensitivity
+  analysis without it is the user's decision.
 
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
