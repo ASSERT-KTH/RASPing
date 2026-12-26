@@ -1049,6 +1049,43 @@ weights and training numerics (`tests/test_golden.py`).
   before the results, so case_14 stays in the benchmark. Whether to report a sensitivity
   analysis without it is the user's decision.
 
+### F63 — Noise pilot: a start between rescaled and xavier — `exploratory` (design, Dec 26, 2026)
+- **Motivation (from the evaluation, F61):** where xavier falls short at 1.0, rescaled often
+  does not, and the reverse. Rescaled wins on `rank`, `zero_if_less_than_previous`,
+  `interleave_reverse`, `mirror_first_half`, `case_06`, `case_25`. Xavier wins on
+  `compute_median`, `set_to_median`, `sorting`, `case_09`. Rescaled is deterministic, so its
+  seeds differ only in data order. The user proposed adding noise to the compiled start
+  besides rescaling it.
+- **Start `mixed:<a>`** (`Model.set_mixed_weights`): each >=2-D tensor is
+  sqrt(1-a) * rescaled + sqrt(a) * a Xavier draw, biases zero. a=0 is rescaled exactly; a=1 is
+  the xavier start exactly (same seed). Non-zero tensors stay at Xavier scale. Tensors that
+  compile to all zeros (unused layers; e.g. 10 in a swap_first_last mutant) get only the
+  noise, at sqrt(a) times Xavier scale. So a sets both the structure-to-noise ratio and how
+  much the unused layers start switched on.
+- **Design (`config.NoisePilot`, fixed before any run):** a = 0.25, 0.5, 0.75 at both tuned
+  rates (3e-4, 1e-3), against rescaled and xavier at both rates: the tuned rescaled@3e-4
+  and xavier@1e-3, plus rescaled@1e-3 and xavier@3e-4 as controls, so the rate is not
+  confounded with the start. Seeds 1-3, on 125 development mutants: 10 arms, 3,750 runs,
+  about 160-250 GPU-h.
+- **Development mutants:**
+  - Fresh candidates, never run: buggy, representable and distinct (F59), and not selected
+    for any benchmark.
+  - None shares a duplicate group with a record of the current or pre-F59 manifests.
+  - They come from the 25 programs where tuned rescaled or xavier had pass@1 < 95% at 1.0 in
+    the evaluation: 19 TracrBench, 6 InterpBench (case_14 is left out, F62).
+  - 5 per program, one per order, stratified, seed 0.
+  - `experiments/noise_pilot/build_devset.py` writes them to `<benchmark>_dev.jsonl.gz`.
+    `Benchmark.get` reads them; `mutants()` and `mutant_table` never list them.
+- **Rule:** a mixed arm that beats all four references at 1.0 gets its own pre-registered
+  full evaluation. Each comparison needs its program-clustered 95% CI (`cl_lo`) above zero.
+  The clusters are balanced (5 per program), so this equals the macro CI.
+- **Status:** the programs were chosen from evaluation results, so this is development. A
+  positive result is a hypothesis, not a claim. The six mixed arms are read without a
+  multiplicity correction.
+- **Review fixes (before launch):** the zero-tensor scale is now documented; the
+  rescaled@1e-3 and xavier@3e-4 controls were added; `Benchmark.duplicate_of` returns None
+  for development ids (it raised KeyError, although `in` now finds them).
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

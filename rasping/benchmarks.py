@@ -68,6 +68,10 @@ class Benchmark:
         #: The manifest as it was before the distinct-mutant rule (F59), read-only: it lets runs,
         #: pilots and samples made before the rule find their mutants (`get`, `history=True`).
         self.history = root / f"{name}_pre_f59.jsonl.gz"
+        #: Development mutants (F63), read-only: buggy, representable, distinct candidates the
+        #: benchmark did not select, for method development away from the evaluation mutants.
+        #: `get` finds them; `mutants()` never lists them (`dev_mutants` does).
+        self.dev = root / f"{name}_dev.jsonl.gz"
         self.architectures_path = root / "architectures.csv"
 
     def __repr__(self):
@@ -102,6 +106,15 @@ class Benchmark:
         return self._load(self.history)
 
     @cached_property
+    def _dev(self) -> dict[str, Mutant]:
+        return self._load(self.dev)
+
+    def dev_mutants(self, program: str | None = None) -> list[Mutant]:
+        """The development mutants (F63), sorted by (program, job_id)."""
+        ms = [m for m in self._dev.values() if program is None or m.program == programs.canonical(program)]
+        return sorted(ms, key=lambda m: (m.program, m.job_id))
+
+    @cached_property
     def _by_source(self) -> dict[tuple[str, str], str]:
         return {(m.program, m.source): m.job_id for m in self._mutants.values()}
 
@@ -113,8 +126,8 @@ class Benchmark:
         """For a pre-F59 record that is not in the benchmark: the benchmark mutant with its
         program and source (the same mutant, F59), if any. None for benchmark mutants and for
         records whose source the benchmark does not have. KeyError for unknown ids."""
-        if job_id in self._mutants:
-            return None
+        if job_id in self._mutants or (job_id in self._dev and job_id not in self._history):
+            return None  # a benchmark mutant, or a development mutant (F63)
         m = self._history[job_id]
         return self._by_source.get((m.program, m.source))
 
@@ -135,11 +148,14 @@ class Benchmark:
         return sorted({m.program for m in self._mutants.values()})
 
     def get(self, job_id: str) -> Mutant:
-        """A benchmark mutant, or a pre-F59 record (see `in_benchmark`)."""
-        return self._mutants[job_id] if job_id in self._mutants else self._history[job_id]
+        """A benchmark mutant, a pre-F59 record (see `in_benchmark`) or a development mutant."""
+        for d in (self._mutants, self._history, self._dev):
+            if job_id in d:
+                return d[job_id]
+        raise KeyError(job_id)
 
     def __contains__(self, job_id: str) -> bool:
-        return job_id in self._mutants or job_id in self._history
+        return job_id in self._mutants or job_id in self._history or job_id in self._dev
 
     def stratified_sample(self, program: str, n: int, seed: int = 0, history: bool = False) -> list[str]:
         """`n` job_ids of `program`, stratified by mutation order (manifest order, seeded).

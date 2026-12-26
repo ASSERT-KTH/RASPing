@@ -172,6 +172,22 @@ class Model:
 
         self.assembled.params = jax.tree_util.tree_map(rescale, self.params)
 
+    def set_mixed_weights(self, alpha: float) -> None:
+        """Compiled structure plus noise (F63): every >=2-D tensor becomes
+        sqrt(1 - alpha) * rescaled + sqrt(alpha) * xavier draw, so its scale stays at Xavier's
+        (the two parts are independent); biases are zeroed. alpha = 0 is "rescaled", alpha = 1
+        is "xavier" (up to the draw). All-zero compiled tensors get only the noise part."""
+        if not 0.0 <= alpha <= 1.0:
+            raise ValueError(f"alpha must be in [0, 1], got {alpha}")
+        self.set_rescaled_weights()
+        rescaled = self.params
+        self.set_random_weights("xavier")
+        noise = self.params
+        a, b = float(np.sqrt(1.0 - alpha)), float(np.sqrt(alpha))
+        self.assembled.params = jax.tree_util.tree_map(
+            lambda r, x: (a * r + b * x) if len(r.shape) >= 2 else jnp.zeros(r.shape, dtype=r.dtype),
+            rescaled, noise)
+
     def set_weights(self, params: hk.Params) -> None:
         """Replace the weights; structure and shapes must match the compiled model."""
         cur = self.params

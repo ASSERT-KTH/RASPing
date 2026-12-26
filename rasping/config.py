@@ -415,3 +415,66 @@ class EvaluationDesign:
 
 
 EVALUATION = EvaluationDesign()
+
+
+@dataclass(frozen=True)
+class NoisePilot:
+    """Exploratory pilot of a noisy start, `mixed:<a>` (F63; decided Dec 26, 2026, before any run).
+
+    Start: sqrt(1-a) * rescaled + sqrt(a) * a Xavier draw (`Model.set_mixed_weights`), between
+    rescaled (a=0) and xavier (a=1), at `alphas` x `learning_rates` (the two tuned rates). Its
+    non-zero tensors stay at Xavier scale; tensors that compile to all zeros (unused layers)
+    get only the noise, at sqrt(a) times Xavier scale, so a also sets how much those layers
+    start switched on. References (`references`): rescaled and xavier at both rates, the tuned
+    rescaled@3e-4 and xavier@1e-3 and the controls rescaled@1e-3 and xavier@3e-4, so a mixed
+    arm is compared with both starts at its own rate too (the rate is not confounded).
+
+    Mutants: development mutants (`Benchmark.dev_mutants`, built by
+    `experiments/noise_pilot/build_devset.py`), never selected for any benchmark, pilot or
+    tuning set: buggy, representable, distinct candidates (F59) of the programs in `programs`,
+    and not equal (program, source) to any record of the current or pre-F59 manifests.
+    `n_per_program` per program, one per mutation order (`stratified_ids`, seed `sample_seed`,
+    in `mutants.csv.gz` order). The programs are those where tuned rescaled or xavier had
+    pass@1 below 95% at threshold 1.0 in the evaluation (F61): chosen by evaluation results, so
+    the pilot is development, not evaluation; InterpBench case_14 is left out (F62: no
+    trained model can reach 1.0 on it).
+
+    Readout: pass@1 at 1.0 and 0.99 per arm, paired against each reference with CIs over
+    mutants and over programs. Rule: a mixed arm that beats all four references at 1.0, each
+    with the program-clustered 95% CI (`cl_lo`) above zero, gets its own pre-registered full
+    evaluation. Six mixed arms are read without a multiplicity correction: the pilot is
+    exploratory, and a positive arm is only a candidate for that evaluation.
+    """
+    alphas: tuple = (0.25, 0.5, 0.75)
+    learning_rates: tuple = (3e-4, 1e-3)
+    references: tuple = (("rescaled", 3e-4), ("xavier", 1e-3), ("rescaled", 1e-3), ("xavier", 3e-4))
+    seeds: tuple = EVALUATION.seeds
+    n_per_program: int = 5
+    sample_seed: int = 0
+    programs: tuple = (
+        # TracrBench (19)
+        ("tracrbench", "check_multiple_of_first"), ("tracrbench", "compute_median"),
+        ("tracrbench", "count_less_than"), ("tracrbench", "flip_halves"),
+        ("tracrbench", "interleave_reverse"), ("tracrbench", "mirror_first_half"),
+        ("tracrbench", "product_with_next"), ("tracrbench", "rank"),
+        ("tracrbench", "remove_duplicates"), ("tracrbench", "rotate_left"),
+        ("tracrbench", "scale_by_max"), ("tracrbench", "set_to_median"),
+        ("tracrbench", "sorting"), ("tracrbench", "sum_of_last_two"),
+        ("tracrbench", "sum_with_next"), ("tracrbench", "swap_consecutive"),
+        ("tracrbench", "swap_first_last"), ("tracrbench", "swap_min_max"),
+        ("tracrbench", "zero_if_less_than_previous"),
+        # InterpBench (6; case_14 left out, F62)
+        ("interpbench", "case_02"), ("interpbench", "case_06"), ("interpbench", "case_09"),
+        ("interpbench", "case_17"), ("interpbench", "case_22"), ("interpbench", "case_25"),
+    )
+    logit_scale: float = EVALUATION.logit_scale
+    adam_eps: float = EVALUATION.adam_eps
+    selection: str = EVALUATION.selection
+    experiment: str = "noise_pilot"
+
+    def arms(self) -> list[tuple[str, float]]:
+        """(init, learning rate): the references, then every mixed start."""
+        return [*self.references, *((f"mixed:{a}", lr) for a in self.alphas for lr in self.learning_rates)]
+
+
+NOISE_PILOT = NoisePilot()

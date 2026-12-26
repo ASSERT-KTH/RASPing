@@ -45,14 +45,17 @@ from rasping.train import Trainer
 #:                   by c/100 (exact: 100); softer weights that approximate the mutant
 #:   from:<job_id>   the compiled weights of another mutant with identical parameter shapes
 #:                   (usually of the same program; see `Benchmark.shape_twins`)
-INITS = ("compiled", *INIT_SCHEMES, "shuffled", "rescaled", "soft:<c>", "from:<job_id>")
+#:   mixed:<a>       sqrt(1-a) * rescaled + sqrt(a) * a Xavier draw, a in [0, 1]: the compiled
+#:                   structure plus noise at Xavier scale (a=0 rescaled, a=1 xavier; F63)
+INITS = ("compiled", *INIT_SCHEMES, "shuffled", "rescaled", "soft:<c>", "from:<job_id>", "mixed:<a>")
 
 
 def check_init(init: str) -> str:
     kind, sep, arg = init.partition(":")
     ok = (not sep and kind in ("compiled", *INIT_SCHEMES, "shuffled", "rescaled")) or (
         sep and kind == "soft" and arg.replace(".", "", 1).isdigit() and float(arg) > 0) or (
-        sep and kind == "from" and len(arg) == 32)
+        sep and kind == "from" and len(arg) == 32) or (
+        sep and kind == "mixed" and arg.replace(".", "", 1).isdigit() and 0 <= float(arg) <= 1)
     if not ok:
         raise ValueError(f"init {init!r} is not one of {INITS}")
     return init
@@ -75,6 +78,8 @@ def _start_model(mutant, init: str, compiled: Model, seed: int) -> Model:
         model.set_shuffled_weights()
     elif kind == "rescaled":
         model.set_rescaled_weights()
+    elif kind == "mixed":
+        model.set_mixed_weights(float(arg))
     elif kind == "from":
         if arg == mutant.job_id:
             raise ValueError(f"from:{arg} must be another mutant")

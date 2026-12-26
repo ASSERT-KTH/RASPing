@@ -58,13 +58,43 @@ def test_rescaled_keeps_structure_at_xavier_scale():
             assert np.array_equal(np.sign(v), np.sign(before[k])), k  # same structure
 
 
+def test_mixed_interpolates_rescaled_and_xavier():
+    """mixed:<a> = sqrt(1-a) * rescaled + sqrt(a) * Xavier draw (F63): a=0 is rescaled exactly,
+    biases are zero, and the scale stays at Xavier's for any a."""
+    ref = raspbugs.get(JOB).compile()
+    ref.set_rescaled_weights()
+    rescaled = leaves(ref.params)
+    zero = raspbugs.get(JOB).compile()
+    zero.set_prng_key(0)
+    zero.set_mixed_weights(0.0)
+    assert all(np.array_equal(v, rescaled[k]) for k, v in leaves(zero.params).items())
+    for a in (0.25, 0.5, 1.0):
+        m = raspbugs.get(JOB).compile()
+        m.set_prng_key(1)
+        m.set_mixed_weights(a)
+        for k, v in leaves(m.params).items():
+            if v.ndim < 2:
+                assert not v.any(), k
+            elif v.size >= 400:  # enough entries for the scale to show
+                fan_in, fan_out = int(np.prod(v.shape[:-1])), v.shape[-1]
+                xs = np.sqrt(2 / (fan_in + fan_out))
+                expect = xs * np.sqrt(a if rescaled[k].std() == 0 else 1.0)  # zero tensors: noise part only
+                assert 0.7 * expect < v.std() < 1.3 * expect, (k, a, v.std(), expect)
+        if a < 1:  # the structure survives: correlated with rescaled
+            big = [k for k, v in rescaled.items() if v.ndim >= 2 and v.std() > 0 and v.size >= 400]
+            assert all(np.corrcoef(leaves(m.params)[k].ravel(), rescaled[k].ravel())[0, 1] > 0.3 for k in big)
+    with pytest.raises(ValueError):
+        raspbugs.get(JOB).compile().set_mixed_weights(1.5)
+
+
 @pytest.mark.parametrize("ok", ["compiled", "xavier", "shuffled", "rescaled", "soft:30", "soft:2.5",
-                                "from:" + "a" * 32])
+                                "from:" + "a" * 32, "mixed:0", "mixed:0.25", "mixed:1", "mixed:1.0"])
 def test_check_init_accepts(ok):
     assert check_init(ok) == ok
 
 
-@pytest.mark.parametrize("bad", ["bogus", "soft:", "soft:x", "soft:0", "from:123", "xavier:1"])
+@pytest.mark.parametrize("bad", ["bogus", "soft:", "soft:x", "soft:0", "from:123", "xavier:1",
+                                 "mixed:", "mixed:1.5", "mixed:-0.1", "mixed:x", "mixed"])
 def test_check_init_rejects(bad):
     with pytest.raises(ValueError):
         check_init(bad)

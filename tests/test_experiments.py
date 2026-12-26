@@ -23,6 +23,7 @@ LAUNCHERS = [
     "experiments/gp_tuning/launch.py",
     "experiments/gp_evaluation/launch.py --benchmark interpbench",
     "experiments/evaluation/launch.py --benchmark interpbench --pack 8",
+    "experiments/noise_pilot/launch.py --pack 8",
     "experiments/tuning/launch.py --pack 8",
     "experiments/tuning/launch.py --design pilot --pack 8",
 ]
