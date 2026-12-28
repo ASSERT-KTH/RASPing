@@ -1086,6 +1086,62 @@ weights and training numerics (`tests/test_golden.py`).
   rescaled@1e-3 and xavier@3e-4 controls were added; `Benchmark.duplicate_of` returns None
   for development ids (it raised KeyError, although `in` now finds them).
 
+- **Result (Dec 27, 2026; `results/v2/noise_pilot/`, `noise_pilot_*.csv`):** every run
+  finished. At 8 per GPU, 18 packed jobs failed on GPU memory and 2 on the CUDA start-up
+  failure (F54); their 35 unfinished runs were rerun at 4 per GPU. Pass@1 at 1.0, with lr 3e-4 / 1e-3:
+  - rescaled 78.1 / 80.0; xavier 81.3 / 82.7;
+  - mixed:0.25 86.7 / 89.6; mixed:0.5 80.8 / 88.8; mixed:0.75 87.7 / 90.7.
+
+  At 0.99 every mixed arm and both xavier arms are at 100. **The rule is not met.** The best
+  arm, mixed:0.75@1e-3, beats three references with `cl_lo` > 0, but against rescaled@1e-3
+  its `cl_lo` is 0.0 (-0.000). Every other arm's worst `cl_lo` is between -1.1 and -10.9.
+  The gain at 1e-3 is consistent across alphas (+6 to +8 points over xavier@1e-3). Per
+  program, mixed matches xavier where rescaled fails (compute_median, set_to_median, case_09)
+  and rescaled where xavier fails (count_less_than). The user decided a proper follow-up
+  anyway (F64).
+
+### F64 — Noisy starts: tuned per alpha, then evaluated — `decision` (design, Dec 28, 2026)
+- **Why:** the pilot (F63) found a consistent gain for `mixed:<a>` at lr 1e-3, but narrowly
+  missed its rule. Its rates were compared on development mutants at two rates only. The
+  references' rates came from the pre-registered tuning (F57, F58), so the noisy starts get
+  the same protocol before any evaluation (the user's call).
+- **Tuning (`config.NOISE_TUNING`, fixed before any run):** `TuningDesign` with only the starts
+  (`mixed:0.25`, `mixed:0.5`, `mixed:0.75`) and the stage changed. The rest is unchanged:
+  - the 116 TracrBench tuning mutants at seed 0;
+  - grid 3e-5 to 3e-3, plus the edge rule (F58);
+  - the validation-only choice (`tuning.choose_learning_rates`).
+
+  1,740 runs in `runs/noise_tuning/` (`experiments/noise_tuning/`), about 80 GPU-h.
+- **Evaluation (`config.NoiseEvaluationDesign`, fixed before any run):**
+  - each alpha at its tuned rate, copied into `learning_rates` once the search is done; the
+    launcher refuses until then;
+  - the tuned evaluation's mutants, seeds 1-3, and settings;
+  - references: that evaluation's runs of the same mutants and seeds (compiled, rescaled,
+    xavier, GP);
+  - InterpBench first (~150 GPU-h), then RaspBugs whatever InterpBench shows (~1,200 GPU-h;
+    the user's decision, before any run). TracrBench is not planned (xavier is at 97.7%
+    there). Both are reported.
+- **Rule:** every alpha is reported; none is picked on evaluation results. At 1.0, all six
+  comparisons (each mixed start minus rescaled and minus xavier) must pass. Requiring all
+  of them needs no multiplicity correction.
+  - **RaspBugs (confirmatory; the pilot never touched it):** mutant-level `ci_lo` > 0 and
+    no program favouring the reference. With 4 programs a program-clustered percentile CI
+    runs at about 6% one-sided, not 2.5% (review), so it is reported, not used.
+  - **InterpBench (secondary):** program-clustered `cl_lo` > 0.
+  - The headline claim "noise helps" needs RaspBugs to pass.
+- **InterpBench caveat (review, confirmed):** its room to improve is all in the six pilot
+  programs; case_14 is at 0 for every start (F62), and both references are at 100 on the
+  other 10. Those programs were picked because these same reference runs (seeds 1-3) fell
+  short on them (F63). The references are reused rather than rerun at fresh seeds (the
+  user's decision), so regression to the mean favours the mixed starts there.
+- **Review fixes (before launch):**
+  - the F63 result's insertion had deleted the F33 heading; restored;
+  - `noise_tuning/analyze.py` read every reference tuning stage and would raise; it now
+    filters to stage `full` and prints that context after the decision;
+  - the tuning launcher now interleaves programs (F54: heavy programs no longer share a
+    packed job);
+  - the protocol test allows the F58 extension rates.
+
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so

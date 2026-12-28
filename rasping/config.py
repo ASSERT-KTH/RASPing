@@ -478,3 +478,65 @@ class NoisePilot:
 
 
 NOISE_PILOT = NoisePilot()
+
+
+#: The learning-rate tuning of the noisy starts (F64; decided Dec 28, 2026, before any run): the
+#: references' protocol (`TuningDesign`: the 116 tuning mutants, seed, grid, edge rule F58 and
+#: validation-only choice), applied to each `mixed:<a>` of the pilot (`NoisePilot.alphas`).
+NOISE_TUNING = TuningDesign(starts=tuple(f"mixed:{a}" for a in NOISE_PILOT.alphas), stage="noise")
+
+
+@dataclass(frozen=True)
+class NoiseEvaluationDesign:
+    """Evaluation of the noisy starts, each at its tuned learning rate (F64; decided Dec 28,
+    2026, before any run of it).
+
+    tuning     `NOISE_TUNING`: each `mixed:<a>` (a in `alphas`) gets the references' protocol on
+               the 116 TracrBench tuning mutants, in `runs/<tuning_experiment>/`. The pilot's
+               rate comparison (F63) is not used: it was on development mutants, at two rates.
+    rates      `learning_rates`, (start, lr) per alpha, copied from that choice once its grid is
+               complete (`experiments/noise_tuning/analyze.py`); None until then, and the
+               launcher refuses to run.
+    mutants    `tuning.evaluation_mutants(benchmark)`, as in `EvaluationDesign`. InterpBench
+               first, then RaspBugs whatever InterpBench shows (the user's decision, before any
+               run). TracrBench is not planned (xavier is at 97.7% there, F61). Both are reported.
+    runs       seeds, logit scale, Adam eps and selection as `EvaluationDesign`, in
+               `runs/noise_evaluation_<benchmark>/`.
+    references the tuned evaluation's runs of the same mutants and seeds (`EvaluationDesign`:
+               compiled, rescaled, xavier; and the tuned GP).
+    readout    pass@1 at each threshold per start; each mixed start minus rescaled and minus
+               xavier, paired by mutant, with mutant- and program-clustered 95% CIs.
+    rule       every alpha is reported; none is picked on these results. At threshold 1.0,
+               for each of the six comparisons (every mixed start minus rescaled and minus
+               xavier), all must hold (an intersection, so no multiplicity correction):
+               - RaspBugs (`confirmatory`; 4 programs, too few for a program-clustered CI):
+                 the mutant-level CI above zero (`ci_lo` > 0) and no program favouring the
+                 reference (`programs_b_better` == 0); the clustered CI is reported.
+               - InterpBench (secondary): the program-clustered CI above zero (`cl_lo` > 0).
+                 Its room to improve is all in the six pilot programs (case_14 aside, F62),
+                 chosen because these same reference runs fell short on them (F63), and the
+                 references are reused, not rerun (the user's decision): regression to the
+                 mean favours the mixed starts there.
+               The headline claim "noise helps" needs RaspBugs to pass. Otherwise the result
+               is reported per alpha and benchmark, as it is.
+    """
+
+    alphas: tuple = NOISE_PILOT.alphas
+    learning_rates: tuple | None = None
+    seeds: tuple = EVALUATION.seeds
+    benchmarks: tuple = ("interpbench", "raspbugs")
+    references: tuple = ("rescaled", "xavier")
+    confirmatory: str = "raspbugs"
+    logit_scale: float = EVALUATION.logit_scale
+    adam_eps: float = EVALUATION.adam_eps
+    selection: str = EVALUATION.selection
+    tuning_experiment: str = "noise_tuning"
+
+    def starts(self) -> list[str]:
+        return [f"mixed:{a}" for a in self.alphas]
+
+    def experiment(self, benchmark: str) -> str:
+        return f"noise_evaluation_{benchmark}"
+
+
+NOISE_EVALUATION = NoiseEvaluationDesign()
