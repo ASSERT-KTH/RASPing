@@ -494,9 +494,10 @@ class NoiseEvaluationDesign:
     tuning     `NOISE_TUNING`: each `mixed:<a>` (a in `alphas`) gets the references' protocol on
                the 116 TracrBench tuning mutants, in `runs/<tuning_experiment>/`. The pilot's
                rate comparison (F63) is not used: it was on development mutants, at two rates.
-    rates      `learning_rates`, (start, lr) per alpha, copied from that choice once its grid is
-               complete (`experiments/noise_tuning/analyze.py`); None until then, and the
-               launcher refuses to run.
+    rates      `learning_rates`, (start, lr) per alpha, copied from that choice once its grid was
+               complete (`experiments/noise_tuning/analyze.py`; Dec 29, 2026: 1e-3 for every
+               alpha, inside the grid, so no extension; `results/v2/noise_tuning/runs.csv`).
+               The launcher refuses to run while it is None.
     mutants    `tuning.evaluation_mutants(benchmark)`, as in `EvaluationDesign`. InterpBench
                first, then RaspBugs whatever InterpBench shows (the user's decision, before any
                run). TracrBench is not planned (xavier is at 97.7% there, F61). Both are reported.
@@ -522,7 +523,7 @@ class NoiseEvaluationDesign:
     """
 
     alphas: tuple = NOISE_PILOT.alphas
-    learning_rates: tuple | None = None
+    learning_rates: tuple | None = (("mixed:0.25", 1e-3), ("mixed:0.5", 1e-3), ("mixed:0.75", 1e-3))
     seeds: tuple = EVALUATION.seeds
     benchmarks: tuple = ("interpbench", "raspbugs")
     references: tuple = ("rescaled", "xavier")

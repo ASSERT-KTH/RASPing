@@ -104,7 +104,7 @@ def test_tuning_choice_and_edge_rule():
 
 def test_evaluation_launcher_needs_the_tuned_rates(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="not set"):
-        eval_launch.commands("interpbench")
+        eval_launch.commands("interpbench", dataclasses.replace(NOISE_EVALUATION, learning_rates=None))
     with pytest.raises(ValueError, match="one rate"):
         eval_launch.commands("interpbench", dataclasses.replace(NOISE_EVALUATION, learning_rates=RATES[:2]))
     with pytest.raises(ValueError, match="one rate"):
@@ -193,3 +193,14 @@ def test_confirmatory_rule_uses_mutant_ci_and_every_program():
     assert eval_analyze.rule(paired(ci_lo=-0.1, cl_lo=0.5), "interpbench")
     with pytest.raises(ValueError, match="comparisons"):
         eval_analyze.rule(paired().iloc[3:], "raspbugs")
+
+
+def test_evaluation_rates_are_the_tuning_choice():
+    """`NoiseEvaluationDesign.learning_rates` is the noise tuning's choice, and the search was done."""
+    from rasping.results import load_runs, results_dir
+
+    if not (results_dir("v2", NOISE_EVALUATION.tuning_experiment) / "runs.csv").exists():
+        pytest.skip("noise tuning not collected")
+    c, nxt = tune_analyze.choice(load_runs("v2", NOISE_EVALUATION.tuning_experiment, with_mutant_info=False))
+    assert nxt is None
+    assert dict(c[c["chosen"]][["init", "learning_rate"]].itertuples(index=False)) == dict(NOISE_EVALUATION.learning_rates)

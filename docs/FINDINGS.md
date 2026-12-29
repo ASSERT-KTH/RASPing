@@ -1141,6 +1141,16 @@ weights and training numerics (`tests/test_golden.py`).
   - the tuning launcher now interleaves programs (F54: heavy programs no longer share a
     packed job);
   - the protocol test allows the F58 extension rates.
+- **Tuning result (Dec 29, 2026; `results/v2/noise_tuning/`, `noise_tuning_choice.tex`):** all
+  1,740 runs finished with no failures. Every alpha chose lr 1e-3 (inside the grid; search
+  done), the same rate as xavier. The search was near ceiling, as it was for the references:
+  - at 1e-3 all three alphas get every validation sequence right on all 116 mutants;
+  - mixed:0.25 and mixed:0.5 tie at 116 with other rates (0.25 with 1e-4 and 3e-4; 0.5 with
+    3e-4), so the fewest-epochs tiebreak picked 1e-3;
+  - mixed:0.75 reaches 116 only at 1e-3.
+
+  Test pass at 1.0 (reported, not used): 112, 114, 113 of 116, against rescaled 110 and
+  xavier 114.
 
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
