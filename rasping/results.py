@@ -109,7 +109,8 @@ def mutant_table(version: str | None = None) -> pd.DataFrame:
 REPAIR_EXPERIMENTS = ("main_repair", "tracrbench_repair", "interpbench_repair", "controls", "tuning",
                       "spec_size", "init_control", "init_pilot", "trajectories",
                       "evaluation_tracrbench", "evaluation_raspbugs", "evaluation_interpbench", "noise_pilot",
-                      "noise_tuning", "noise_evaluation_interpbench", "noise_evaluation_raspbugs")
+                      "noise_tuning", "noise_evaluation_interpbench", "noise_evaluation_raspbugs",
+                      "noise_evaluation_tracrbench")
 
 
 def _cli():

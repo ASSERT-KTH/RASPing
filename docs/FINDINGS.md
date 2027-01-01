@@ -1100,7 +1100,7 @@ weights and training numerics (`tests/test_golden.py`).
   and rescaled where xavier fails (count_less_than). The user decided a proper follow-up
   anyway (F64).
 
-### F64 — Noisy starts: tuned per alpha, then evaluated — `decision` (design, Dec 28, 2026)
+### F64 — Noisy starts: tuned per alpha, then evaluated; rule false, reported as a sweep — `decision` (design, Dec 28, 2026; amended Jan 1, 2027)
 - **Why:** the pilot (F63) found a consistent gain for `mixed:<a>` at lr 1e-3, but narrowly
   missed its rule. Its rates were compared on development mutants at two rates only. The
   references' rates came from the pre-registered tuning (F57, F58), so the noisy starts get
@@ -1135,6 +1135,9 @@ weights and training numerics (`tests/test_golden.py`).
   short on them (F63). The references are reused rather than rerun at fresh seeds (the
   user's decision), so regression to the mean favours the mixed starts there.
 - **Review fixes (before launch):**
+  - amendment review (Jan 1): `noise_evaluation_tracrbench` added to `REPAIR_EXPERIMENTS`
+    (collect would have refused it), with a test over every benchmark; the TracrBench
+    caveat and the pilot/other split above; two numbers corrected;
   - the F63 result's insertion had deleted the F33 heading; restored;
   - `noise_tuning/analyze.py` read every reference tuning stage and would raise; it now
     filters to stage `full` and prints that context after the decision;
@@ -1151,6 +1154,48 @@ weights and training numerics (`tests/test_golden.py`).
 
   Test pass at 1.0 (reported, not used): 112, 114, 113 of 116, against rescaled 110 and
   xavier 114.
+
+- **InterpBench result (Jan 1, 2027; `results/v2/noise_evaluation_interpbench/`, 2,934 runs,
+  none failed):** rule (secondary) **False**. pass@1 at 1.0: compiled 56.3, rescaled 76.7,
+  xavier 80.7, mixed:0.25 88.0, mixed:0.5 85.6, mixed:0.75 84.8, GP 85.0. Minus xavier:
+  +7.4, +4.9, +4.1 (mutant `ci_lo` 4.7, 2.2, 1.8; program-clustered `cl_lo` -0.1, -2.1,
+  -0.6). At 0.99 every mixed start is at 100, as xavier is. The caveat above applies.
+- **RaspBugs result (Jan 1, 2027; `results/v2/noise_evaluation_raspbugs/`, 7,245 runs, none
+  failed):** rule (confirmatory) **False**, so the headline claim "noise helps" is not
+  supported. pass@1 at 1.0: compiled 41.6, rescaled 59.1, xavier 67.0, mixed:0.25 87.4,
+  mixed:0.5 76.9, mixed:0.75 67.1, GP 76.3.
+  - Every alpha beats rescaled (mutant `ci_lo` > 0, all 4 programs in favour).
+  - Against xavier: +20.4, +9.9, +0.1 (`ci_lo` 17.7, 8.0, -0.9). xavier is ahead on 2
+    programs for every alpha (reverse by 1.1, 0.3, 0.5 points; sort by 3.1, 5.2, 2.9), which
+    fails the no-program-against condition.
+  - The gain is mostly most_freq: rescaled 2, xavier 6, mixed 70, 40, 10 (GP 80). Here the
+    smallest alpha is best, unlike the pilot, where 0.75 was.
+- **Amendment (Jan 1, 2027, after both results; the user's decision):** the paper reports
+  every alpha as a sweep from the compiled structure to random, not as a test that noise
+  helps:
+  - scale: compiled -> rescaled (same structure, Xavier scale);
+  - structure vs randomness: rescaled (alpha 0) -> mixed:0.25, 0.5, 0.75 -> xavier (alpha 1,
+    the same seed and noise draw), at a fixed scale.
+
+  The sweep is descriptive: no rule, and no alpha is picked. TracrBench is added
+  (`NoiseEvaluationDesign.descriptive`) so the sweep covers all three benchmarks, with the
+  same starts, rates, seeds and settings: 1,014 evaluation mutants x 3 alphas x 3 seeds =
+  9,126 runs, about 415 GPU-h as its reference run. Its evaluation mutants are disjoint from
+  the 116 tuning mutants and from the pilot's development mutants, so the noisy starts have
+  never run on them. The two registered rules stay as they were, and their outcome (False on
+  both) is reported.
+  - **TracrBench caveat (review, confirmed):** the InterpBench caveat applies here too. 19 of
+    its 58 evaluation programs are the F63 pilot programs, chosen because these same
+    reference runs (seeds 1-3, reused) had pass@1 below 95% at 1.0. Every other program is
+    at 95 or above on both references, so all its room to improve is in pilot-selected
+    programs, and regression to the mean favours the mixed starts there. The analysis
+    therefore also reports every arm over the pilot programs and over the rest
+    (`noise_eval_<benchmark>_by_pilot.csv`, all three benchmarks; RaspBugs has none).
+  - **Confound:** each point uses its own tuned rate (rescaled 3e-4; every alpha and xavier
+    1e-3), so the rescaled -> mixed:0.25 step also changes the rate. The pilot (F63) gives
+    only a partial check: at the same rate (1e-3), the mixed starts were 8.8-10.7 points above
+    rescaled (mutant CI above zero, program-clustered CI touching zero), while rescaled gained
+    only 1.9 points from 3e-4 to 1e-3.
 
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float

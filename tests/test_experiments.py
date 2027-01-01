@@ -26,6 +26,7 @@ LAUNCHERS = [
     "experiments/noise_pilot/launch.py --pack 8",
     "experiments/noise_tuning/launch.py --pack 8",
     "experiments/noise_evaluation/launch.py --benchmark interpbench --pack 8",
+    "experiments/noise_evaluation/launch.py --benchmark tracrbench --pack 8",
     "experiments/tuning/launch.py --pack 8",
     "experiments/tuning/launch.py --design pilot --pack 8",
 ]

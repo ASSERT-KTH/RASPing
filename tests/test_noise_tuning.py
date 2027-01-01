@@ -41,7 +41,7 @@ def test_noise_tuning_is_the_references_protocol():
     assert NOISE_TUNING.starts == ("mixed:0.25", "mixed:0.5", "mixed:0.75") == tuple(NOISE_EVALUATION.starts())
     assert NOISE_EVALUATION.alphas == NOISE_PILOT.alphas
     assert [m.job_id for m in tuning.all_tuning_mutants(NOISE_TUNING)] == [m.job_id for m in tuning.all_tuning_mutants()]
-    for e in ("noise_tuning", "noise_evaluation_interpbench", "noise_evaluation_raspbugs"):
+    for e in ("noise_tuning", *(NOISE_EVALUATION.experiment(b) for b in NOISE_EVALUATION.benchmarks)):
         assert e in REPAIR_EXPERIMENTS
     assert (NOISE_EVALUATION.seeds, NOISE_EVALUATION.selection, NOISE_EVALUATION.logit_scale,
             NOISE_EVALUATION.adam_eps) == (EVALUATION.seeds, EVALUATION.selection, EVALUATION.logit_scale,
@@ -149,6 +149,7 @@ def _tables(df):
     noise = eval_analyze.noise_runs(df, "interpbench", SET)
     ref = load("experiments/evaluation/analyze.py").evaluation_runs(df, "interpbench")
     runs = pd.concat([ref[eval_analyze.COLS], noise[eval_analyze.COLS]], ignore_index=True)
+    _tables.runs = runs
     out = [eval_analyze.tables(runs, th, SET) for th in THRESHOLDS]
     return noise, [pd.concat(x) for x in zip(*out)]
 
@@ -164,6 +165,12 @@ def test_evaluation_analysis_and_rule():
     assert (s.loc[NOISE_EVALUATION.starts(), "pass1"] == 100).all() and (s.loc["xavier", "pass1"] < 100)
     assert len(paired) == len(THRESHOLDS) * 3 * 3  # each mixed start minus compiled, rescaled, xavier
     assert eval_analyze.rule(paired, "interpbench", SET)
+    bp = eval_analyze.by_pilot(_tables.runs, "interpbench", 1.0)
+    pilot = {p for b, p in NOISE_PILOT.programs if b == "interpbench"}
+    assert set(bp.index) == {"pilot", "other"} and set(bp.columns) >= {"mutants", "compiled", *NOISE_EVALUATION.starts()}
+    n_pilot = sum(m.program in pilot for m in tuning.evaluation_mutants("interpbench"))
+    assert (bp.loc["pilot", "mutants"], bp.loc["other", "mutants"]) == (n_pilot, 326 - n_pilot)
+    assert (bp[NOISE_EVALUATION.starts()] == 100).all().all()
     assert per_program.index.nunique() == len({m.program for m in tuning.evaluation_mutants("interpbench")}) and set(per_order.index) == {1, 2, 3, 4, 5}
     # one alpha that is no better than xavier fails the rule
     _, (_, paired, _, _) = _tables(_eval_runs(
@@ -193,6 +200,24 @@ def test_confirmatory_rule_uses_mutant_ci_and_every_program():
     assert eval_analyze.rule(paired(ci_lo=-0.1, cl_lo=0.5), "interpbench")
     with pytest.raises(ValueError, match="comparisons"):
         eval_analyze.rule(paired().iloc[3:], "raspbugs")
+
+
+def test_tracrbench_is_descriptive(monkeypatch, tmp_path):
+    """The Jan 1 amendment: TracrBench runs the same sweep, over its evaluation mutants, with no rule."""
+    assert NOISE_EVALUATION.descriptive == ("tracrbench",)
+    assert set(NOISE_EVALUATION.benchmarks) == {"interpbench", "raspbugs", "tracrbench"}
+    monkeypatch.setattr(eval_launch, "RUNS_DIR", tmp_path)
+    cmds, n, n_mutants = eval_launch.commands("tracrbench", SET)
+    ids = {m.job_id for m in tuning.evaluation_mutants("tracrbench")}
+    assert n_mutants == len(ids) and n == len(cmds) == len(ids) * 3 * 3
+    assert {arg(c, "--job-id") for c in cmds} == ids
+    assert not ids & {m.job_id for m in tuning.all_tuning_mutants(TUNING)}
+    assert {(arg(c, "--init"), arg(c, "--learning-rate")) for c in cmds} == {(s, f"{lr:g}") for s, lr in RATES}
+    assert all(arg(c, "--out").startswith(str(tmp_path / "noise_evaluation_tracrbench") + "/") for c in cmds)
+    paired = pd.DataFrame([{"a": a, "b": b, "threshold": 1.0, "ci_lo": -1.0, "cl_lo": -1.0, "programs_b_better": 9}
+                           for a in NOISE_EVALUATION.starts() for b in NOISE_EVALUATION.references])
+    assert eval_analyze.rule(paired, "tracrbench") is None
+    assert eval_analyze.rule(paired, "raspbugs") is False
 
 
 def test_evaluation_rates_are_the_tuning_choice():

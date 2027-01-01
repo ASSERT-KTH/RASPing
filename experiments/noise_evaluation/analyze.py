@@ -5,10 +5,10 @@
 
 Joins the tuned evaluation's runs of the same mutants and seeds (compiled, rescaled, xavier;
 `experiments/evaluation/analyze.py`) and the tuned GP if collected; all must be complete. Writes
-per threshold `noise_eval_<benchmark>_{summary,paired,per_program,per_order}.csv` and prints the
+per threshold `noise_eval_<benchmark>_{summary,paired,per_program,per_order,by_pilot}.csv` and prints the
 registered rule (`NoiseEvaluationDesign`): every mixed start beats rescaled and xavier at 1.0,
 by the mutant-level CI with no program against on RaspBugs (confirmatory), by the
-program-clustered CI on InterpBench (secondary).
+program-clustered CI on InterpBench (secondary); TracrBench is descriptive, with no rule.
 """
 
 import importlib.util
@@ -17,7 +17,7 @@ import click
 import pandas as pd
 
 from rasping import analysis, tuning
-from rasping.config import EVALUATION, NOISE_EVALUATION, REPO_ROOT, THRESHOLDS
+from rasping.config import EVALUATION, NOISE_EVALUATION, NOISE_PILOT, REPO_ROOT, THRESHOLDS
 from rasping.results import load_runs, results_dir
 from rasping.tables import artifact_path
 
@@ -63,10 +63,26 @@ def tables(runs: pd.DataFrame, threshold: float, design=NOISE_EVALUATION):
     return summary, paired, per_program, per_order
 
 
-def rule(paired: pd.DataFrame, benchmark: str, design=NOISE_EVALUATION) -> bool:
+def by_pilot(runs: pd.DataFrame, benchmark: str, threshold: float) -> pd.DataFrame:
+    """pass@1 (%) per arm over the noise pilot's programs (chosen because these same reference
+    runs fell short on them, F63) and over the other programs: the regression-to-the-mean
+    caveat of F64, as a sensitivity split. Index pilot/other; a `mutants` column."""
+    pilot = {p for b, p in NOISE_PILOT.programs if b == benchmark}
+    arms = list(dict.fromkeys(runs["arm"]))
+    pm = analysis.per_mutant(runs, threshold=threshold)
+    pm = pm.assign(group=pm["program"].isin(pilot).map({True: "pilot", False: "other"}))
+    out = (pm.pivot_table(index="group", columns="method", values="pass1", aggfunc="mean")[arms] * 100).round(1)
+    n = pm.groupby("group")["job_id"].nunique().rename("mutants")
+    return out.join(n).reindex([g for g in ("pilot", "other") if g in out.index])[["mutants", *arms]]
+
+
+def rule(paired: pd.DataFrame, benchmark: str, design=NOISE_EVALUATION) -> bool | None:
     """The registered rule at threshold 1.0, over every mixed start minus every GBPR reference:
     on the confirmatory benchmark (RaspBugs, 4 programs) the mutant-level CI above zero and no
-    program favouring the reference; elsewhere the program-clustered CI above zero."""
+    program favouring the reference; on InterpBench the program-clustered CI above zero. None on
+    a descriptive benchmark (TracrBench, added by the Jan 1 amendment), which has no rule."""
+    if benchmark in design.descriptive:
+        return None
     p = paired[(paired["threshold"] == 1.0) & paired["a"].isin(design.starts()) & paired["b"].isin(design.references)]
     if len(p) != len(design.starts()) * len(design.references):
         raise ValueError(f"rule needs {len(design.starts()) * len(design.references)} comparisons, got {len(p)}")
@@ -99,11 +115,18 @@ def main(version, benchmark):
         print(out["paired"][-1][["a", "b", "diff", "ci_lo", "ci_hi", "cl_lo", "cl_hi", "programs_a_better",
                                  "programs_b_better"]].to_markdown(index=False, floatfmt=".1f"))
     paired = pd.concat(out["paired"])
-    role = "confirmatory" if benchmark == NOISE_EVALUATION.confirmatory else "secondary"
-    print(f"\nregistered rule (F64), noise helps on {benchmark} ({role}): {rule(paired, benchmark)}")
+    if benchmark in NOISE_EVALUATION.descriptive:
+        print(f"\n{benchmark} is descriptive (F64 amendment, Jan 1, 2027): no registered rule")
+    else:
+        role = "confirmatory" if benchmark == NOISE_EVALUATION.confirmatory else "secondary"
+        print(f"\nregistered rule (F64), noise helps on {benchmark} ({role}): {rule(paired, benchmark)}")
     for k, v in out.items():
         pd.concat(v).to_csv(artifact_path(version, "tables", f"noise_eval_{benchmark}_{k}.csv"),
                             index=k in ("per_program", "per_order"), float_format="%.3f")
+    bp = pd.concat([by_pilot(runs, benchmark, th).assign(threshold=th) for th in THRESHOLDS])
+    bp.to_csv(artifact_path(version, "tables", f"noise_eval_{benchmark}_by_pilot.csv"), float_format="%.3f")
+    print("\npilot-selected programs (F63) vs the rest, pass@1 at 1.0 (F64 caveat):")
+    print(bp[bp["threshold"] == 1.0].drop(columns="threshold").to_markdown(floatfmt=".1f"))
     i = THRESHOLDS.index(1.0)
     print("\nper program at 1.0:")
     print(out["per_program"][i].drop(columns="threshold").to_markdown(floatfmt=".0f"))

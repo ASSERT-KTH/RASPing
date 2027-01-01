@@ -8,6 +8,7 @@ runs with a run.json are skipped (relaunch, e.g. at `--pack 4` after OOMs, F54, 
 `squeue --me` shows no job of it left).
 
     python experiments/noise_evaluation/launch.py --benchmark interpbench --pack 8 --dry-run
+    python experiments/noise_evaluation/launch.py --benchmark tracrbench --pack 8 --dry-run
     python -m rasping.results collect noise_evaluation_interpbench --version v2
 """
 

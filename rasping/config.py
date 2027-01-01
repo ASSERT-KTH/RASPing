@@ -500,7 +500,8 @@ class NoiseEvaluationDesign:
                The launcher refuses to run while it is None.
     mutants    `tuning.evaluation_mutants(benchmark)`, as in `EvaluationDesign`. InterpBench
                first, then RaspBugs whatever InterpBench shows (the user's decision, before any
-               run). TracrBench is not planned (xavier is at 97.7% there, F61). Both are reported.
+               run). TracrBench was not planned (xavier is at 97.7% there, F61); added on
+               Jan 1, 2027, after both results, as a descriptive benchmark (see `descriptive`).
     runs       seeds, logit scale, Adam eps and selection as `EvaluationDesign`, in
                `runs/noise_evaluation_<benchmark>/`.
     references the tuned evaluation's runs of the same mutants and seeds (`EvaluationDesign`:
@@ -520,14 +521,25 @@ class NoiseEvaluationDesign:
                  mean favours the mixed starts there.
                The headline claim "noise helps" needs RaspBugs to pass. Otherwise the result
                is reported per alpha and benchmark, as it is.
+    amendment  Jan 1, 2027, after the rule failed on both benchmarks (F64): the paper reports
+               every alpha as a sweep from the compiled structure (rescaled, alpha 0) to random
+               (xavier, alpha 1), with compiled -> rescaled as the scale step. It is descriptive:
+               no rule, no alpha picked. TracrBench is added (`descriptive`) so that the sweep
+               covers all three benchmarks, with the same starts, rates, seeds and settings;
+               nothing else changes. The InterpBench and RaspBugs rules stay as registered, and
+               their outcome (False on both) is reported. As on InterpBench, TracrBench's room
+               to improve is all in the 19 pilot programs (`NOISE_PILOT.programs`), chosen on
+               these same reused reference runs: every arm is also reported over those
+               programs and over the rest (regression to the mean).
     """
 
     alphas: tuple = NOISE_PILOT.alphas
     learning_rates: tuple | None = (("mixed:0.25", 1e-3), ("mixed:0.5", 1e-3), ("mixed:0.75", 1e-3))
     seeds: tuple = EVALUATION.seeds
-    benchmarks: tuple = ("interpbench", "raspbugs")
+    benchmarks: tuple = ("interpbench", "raspbugs", "tracrbench")
     references: tuple = ("rescaled", "xavier")
     confirmatory: str = "raspbugs"
+    descriptive: tuple = ("tracrbench",)
     logit_scale: float = EVALUATION.logit_scale
     adam_eps: float = EVALUATION.adam_eps
     selection: str = EVALUATION.selection
