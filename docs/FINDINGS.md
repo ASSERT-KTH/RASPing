@@ -1191,6 +1191,30 @@ weights and training numerics (`tests/test_golden.py`).
     programs, and regression to the mean favours the mixed starts there. The analysis
     therefore also reports every arm over the pilot programs and over the rest
     (`noise_eval_<benchmark>_by_pilot.csv`, all three benchmarks; RaspBugs has none).
+  - **Readout (the user's decision, Jan 1):** each benchmark is read pooled over all its
+    programs (`noise_eval_<benchmark>_summary.csv`). The pilot looked first at the programs
+    with room to improve, but the paper treats each benchmark as a whole. The pilot/other
+    split is supplementary; it shows where the gain comes from and backs the caveat. On
+    InterpBench, all of the gain is in the pilot programs (pass@1 at 1.0: rescaled 53,
+    xavier 64, mixed 84/79/76); on the other 206 mutants rescaled, xavier and every mixed
+    start are at about 90 (compiled 70, GP 91).
+- **TracrBench result (Jan 1, 2027; `results/v2/noise_evaluation_tracrbench/`, 9,126 runs;
+  descriptive, no rule):** one packed job was cancelled by the account's GPU run-minutes
+  limit (`AssocGrpGRESRunMinutes`); its 12 runs were rerun at `--pack 4`, so none are
+  missing. About 256 GPU-h. pass@1 at 1.0, pooled: compiled 81.0, rescaled 95.2, xavier 97.7,
+  mixed:0.25 96.7, mixed:0.5 96.6, mixed:0.75 96.8, GP 81.7. At 0.99 every mixed start is at
+  100, as xavier is (rescaled 99.7).
+  - Every alpha is between the two ends: above rescaled by 1.3-1.5 (mutant `ci_lo` > 0,
+    programs split about evenly) and below xavier by 1.0-1.2 (mutant `ci_hi` < 0,
+    program-clustered CI across zero). The curve is flat in alpha.
+  - Per program, the mixed starts recover most of the better end, whichever end that is.
+    Where rescaled beats xavier, they land near rescaled (rank: rescaled 100, xavier 80,
+    mixed:0.25 94; zero_if_less_than_previous 100 / 87 / 98). Where xavier beats rescaled,
+    they land near xavier (compute_median 41 / 100 / 87; sorting 54 / 100 / 83).
+    sum_with_next is the exception (94 / 94 / 70).
+  - Pilot programs vs the rest: rescaled 86.7 / 99.6, xavier 93.5 / 99.9, mixed 91.4-91.9 /
+    99.2-99.4.
+
   - **Confound:** each point uses its own tuned rate (rescaled 3e-4; every alpha and xavier
     1e-3), so the rescaled -> mixed:0.25 step also changes the rate. The pilot (F63) gives
     only a partial check: at the same rate (1e-3), the mixed starts were 8.8-10.7 points above
