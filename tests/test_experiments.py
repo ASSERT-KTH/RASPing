@@ -22,6 +22,8 @@ LAUNCHERS = [
     "experiments/tuning/launch.py",
     "experiments/gp_tuning/launch.py",
     "experiments/gp_evaluation/launch.py --benchmark interpbench",
+    "experiments/spec_size_starts/launch.py --pack 8",
+    "experiments/symbolic_baselines/launch.py --method bfs --benchmark interpbench --evaluation",
     "experiments/evaluation/launch.py --benchmark interpbench --pack 8",
     "experiments/noise_pilot/launch.py --pack 8",
     "experiments/noise_tuning/launch.py --pack 8",

@@ -4,7 +4,7 @@
     python experiments/evaluation/plot.py --version v2
 
 Reads the evaluation runs (`evaluation_<b>/runs.csv`, `val_curves.csv.gz`), the tuned GP
-(`gp_evaluation_<b>/runs.csv`), the `eval_<b>_summary.csv` tables `analyze.py` writes, the
+(`gp_evaluation_<b>/runs.csv`), BFS (`bfs_evaluation_<b>/bfs_budget5000_runs.csv`, F67), the `eval_<b>_summary.csv` tables `analyze.py` writes, the
 tuning runs (`tuning`, `noise_tuning`, `gp_tuning`) and the TracrBench architectures. Writes,
 with <t> the threshold tag (_99, _100):
 
@@ -14,6 +14,7 @@ with <t> the threshold tag (_99, _100):
     figures/eval_accuracy.pdf           % of runs with test error at most x; before repair
     figures/eval_curves.pdf             % of runs that fit the validation set after each epoch count
     figures/eval_time_<t>.pdf           % of runs repaired within a wall-clock time
+    figures/eval_budget_<t>.pdf         GP and BFS pass@1 against candidate programs evaluated
     figures/eval_size_<t>.pdf           TracrBench pass@1 by model size (quartiles of parameters)
     figures/eval_paired_<t>.pdf         paired pass@1 differences, CIs over mutants and programs
     figures/eval_per_program_<t>.pdf    pass@1 per program through the sweep, pooled pass@1 marked
@@ -60,23 +61,26 @@ _spec.loader.exec_module(evaluation)
 BENCHMARKS_ORDER = ("raspbugs", "interpbench", "tracrbench")
 TITLES = {"raspbugs": "RaspBugs", "interpbench": "InterpBench", "tracrbench": "TracrBench"}
 STARTS = evaluation.STARTS  # compiled, rescaled, xavier
-METHODS = [*STARTS, "GP"]
+SYMBOLIC = ["GP", "BFS"]  # the symbolic baselines: tuned GP (F60) and BFS (F67)
+METHODS = [*STARTS, *SYMBOLIC]
 LABELS = {"compiled": f"{METHOD_LABEL}, compiled", "rescaled": f"{METHOD_LABEL}, rescaled",
-          "xavier": f"{METHOD_LABEL}, Xavier", "GP": "GP",
+          "xavier": f"{METHOD_LABEL}, Xavier", "GP": "GP", "BFS": "BFS",
           **{m: f"{METHOD_LABEL}, mixed \u03b1 = {a:g}" for a, m in zip(NOISE_EVALUATION.alphas,
                                                                      NOISE_EVALUATION.starts())}}
 #: The headline rows: GBPR's starts along the initialization sweep (compiled, then rescaled at
-#: alpha 0, the mixed starts, Xavier at alpha 1), then GP. Every alpha is shown; none is picked.
-HEADLINE = ["compiled", "rescaled", *NOISE_EVALUATION.starts(), "xavier", "GP"]
+#: alpha 0, the mixed starts, Xavier at alpha 1), then the symbolic baselines. Every alpha is
+#: shown; none is picked.
+HEADLINE = ["compiled", "rescaled", *NOISE_EVALUATION.starts(), "xavier", *SYMBOLIC]
 
 
 def tex_label(m: str) -> str:
     return LABELS[m].replace("\u03b1", r"$\alpha$")
 
 
-def headline_summaries(version: str) -> dict[str, pd.DataFrame]:
+def headline_summaries(version: str, runs: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     """pass@1 summaries with every headline row: the sweep's tables (`noise_eval_<b>_summary`),
-    checked against the evaluation's own (`eval_<b>_summary`) on the rows they share."""
+    checked against the evaluation's own (`eval_<b>_summary`) on the rows they share, plus BFS
+    (computed here from its runs, F67)."""
     out = {}
     for b in BENCHMARKS_ORDER:
         sweep = pd.read_csv(artifact_path(version, "tables", f"noise_eval_{b}_summary.csv"))
@@ -85,6 +89,10 @@ def headline_summaries(version: str) -> dict[str, pd.DataFrame]:
         if len(both) != len(own) or not np.allclose(both["pass1"], both["pass1_sweep"]) \
                 or not (both["mutants"] == both["mutants_sweep"]).all():
             raise ValueError(f"{b}: noise_eval and eval summaries disagree on the shared methods")
+        bfs = pd.concat([analysis.pass_at_1_summary(analysis.per_mutant(runs[b][runs[b]["arm"] == "BFS"],
+                                                                       threshold=th), ["BFS"]).assign(threshold=th)
+                         for th in THRESHOLDS], ignore_index=True)
+        sweep = pd.concat([sweep[sweep["method"] != "BFS"], bfs], ignore_index=True)
         missing = set(HEADLINE) - set(sweep["method"])
         if missing:
             raise ValueError(f"{b}: summary lacks {sorted(missing)}")
@@ -113,8 +121,10 @@ def load(version: str, benchmark: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     and `seconds` (wall time of the run); and the GBPR runs with all their columns."""
     ev = evaluation.evaluation_runs(load_runs(version, EVALUATION.experiment(benchmark)), benchmark)
     gp = evaluation.gp_runs(pd.read_csv(results_dir(version, f"gp_evaluation_{benchmark}") / "runs.csv"), benchmark)
-    runs = pd.concat([ev.assign(seconds=ev["wall_time_s"])[COLS], gp.assign(seconds=gp["duration_s"])[COLS]],
-                     ignore_index=True)
+    bfs = evaluation.bfs_runs(pd.read_csv(results_dir(version, evaluation.bfs_experiment(benchmark))
+                                          / f"bfs_budget{EVALUATION.bfs_budget}_runs.csv"), benchmark)
+    sym = [d.assign(seconds=d["duration_s"])[[*COLS, "num_programs"]] for d in (gp, bfs)]
+    runs = pd.concat([ev.assign(seconds=ev["wall_time_s"])[COLS], *sym], ignore_index=True)
     return runs, ev
 
 
@@ -133,8 +143,9 @@ def val_curves(version: str, benchmark: str, ev: pd.DataFrame) -> pd.DataFrame:
 
 # --------------------------------------------------------------------------- figures
 
-def _legend_top(fig, ax, ncols=4):
-    fig.legend(*ax.get_legend_handles_labels(), loc="outside upper center", ncols=ncols)
+def _legend_top(fig, ax, ncols=None):
+    h, l = ax.get_legend_handles_labels()
+    fig.legend(h, l, loc="outside upper center", ncols=ncols or len(h))
 
 
 @paper_style
@@ -142,7 +153,7 @@ def pass1_figure(summaries: dict[str, pd.DataFrame], threshold: float, version: 
     """Headline: pass@1 at one threshold per method (rows: GBPR's starts along the initialization
     sweep, then GP) and benchmark (panels), with 95% CIs over mutants. The paper's main text
     uses test accuracy = 1; >= 0.99 goes to the appendix."""
-    fig, axes = plt_subplots(1, len(summaries), size(0.36), sharey=True)
+    fig, axes = plt_subplots(1, len(summaries), size(0.4), sharey=True)
     fig.get_layout_engine().set(wspace=0.06)  # the last tick of a panel apart from the next one's first
     ys = {m: len(HEADLINE) - 1 - i for i, m in enumerate(HEADLINE)}
     for ax, (b, s) in zip(axes, summaries.items()):
@@ -221,7 +232,7 @@ def accuracy_figure(runs: dict[str, pd.DataFrame], before: dict[str, pd.Series],
         ax.grid(True, axis="both")
     axes[0].set_ylabel("Runs with test error\n\u2264 x (%)")
     fig.supxlabel("Test error x (%)")
-    _legend_top(fig, axes[0], ncols=5)
+    _legend_top(fig, axes[0], ncols=4)
     save_figure(fig, version, "eval_accuracy.pdf")
 
 
@@ -355,12 +366,42 @@ def tuning_figure(lr_choice: pd.DataFrame, gp_choice: pd.DataFrame, n_lr: int, n
     save_figure(fig, version, "tuning_sensitivity.pdf")
 
 
+@paper_style
+def budget_figure(runs: dict[str, pd.DataFrame], threshold: float, version: str):
+    """pass@1 of the symbolic baselines against the number of candidate programs they may
+    evaluate (up to the registered budget): a run counts as repaired at budget B if it found a
+    program that fits the training set within B candidates and that program reaches the
+    threshold on the test set. The slope at the right edge shows whether a larger budget would
+    still help (Zf9r). GP's flat start is generation 0 (2,560 random programs at population 128,
+    F60)."""
+    budget = EVALUATION.bfs_budget
+    grid = np.arange(0, budget + 1, 10)
+    fig, axes = plt_subplots(1, len(runs), size(0.33), sharey=True)
+    for ax, (b, r) in zip(axes, runs.items()):
+        for m in SYMBOLIC:
+            d = r[r["arm"] == m]
+            if d["num_programs"].max() > budget:
+                raise ValueError(f"{b} {m}: runs beyond the budget {budget}")
+            ok = d["test_accuracy"] >= threshold
+            ax.plot(grid, analysis.share_repaired_within(d["num_programs"], ok, grid), color=color(m), lw=1.3,
+                    label=LABELS[m], drawstyle="steps-post")
+        ax.set_xlim(0, budget)
+        ax.set_title(TITLES[b])
+        ax.set_ylim(0, 102)
+        ax.grid(True, axis="both")
+    axes[0].set_ylabel("pass@1 (%)")
+    fig.supxlabel(f"Candidate programs evaluated (budget {budget:,}); repaired: {rule(threshold)}")
+    _legend_top(fig, axes[0])
+    save_figure(fig, version, f"eval_budget_{thr_tag(threshold)}.pdf")
+
+
 PAIRS = [("rescaled", "compiled"), ("xavier", "compiled"), ("xavier", "rescaled"),
-         ("compiled", "GP"), ("rescaled", "GP"), ("xavier", "GP")]
+         ("compiled", "GP"), ("rescaled", "GP"), ("xavier", "GP"),
+         ("compiled", "BFS"), ("rescaled", "BFS"), ("xavier", "BFS")]
 
 
 def short(m: str) -> str:
-    return {"compiled": "compiled", "rescaled": "rescaled", "xavier": "Xavier", "GP": "GP"}[m]
+    return SHORT[m]
 
 
 @paper_style
@@ -370,7 +411,7 @@ def paired_figure(runs: dict[str, pd.DataFrame], threshold: float, version: str)
     (cluster bootstrap; RaspBugs has only 4 programs, so its program interval is rough)."""
     from matplotlib.lines import Line2D
 
-    fig, axes = plt_subplots(1, len(runs), size(0.36), sharey=True, sharex=True)
+    fig, axes = plt_subplots(1, len(runs), size(0.44), sharey=True, sharex=True)
     ys = {p: len(PAIRS) - 1 - i for i, p in enumerate(PAIRS)}
     for ax, (b, r) in zip(axes, runs.items()):
         pm = analysis.per_mutant(r, threshold=threshold)
@@ -394,7 +435,7 @@ def paired_figure(runs: dict[str, pd.DataFrame], threshold: float, version: str)
 
 # --------------------------------------------------------------------------- per program
 
-SHORT = {"compiled": "compiled", "rescaled": "rescaled", "xavier": "Xavier", "GP": "GP",
+SHORT = {"compiled": "compiled", "rescaled": "rescaled", "xavier": "Xavier", "GP": "GP", "BFS": "BFS",
          **{m: f"\u03b1 = {a:g}" for a, m in zip(NOISE_EVALUATION.alphas, NOISE_EVALUATION.starts())}}
 #: x tick labels of the per-program figure: the sweep's ends carry their alpha
 TICKS = SHORT | {"rescaled": "rescaled (\u03b1 = 0)", "xavier": "Xavier (\u03b1 = 1)"}
@@ -423,9 +464,10 @@ def per_program(version: str, runs: dict[str, pd.DataFrame], threshold: float) -
         t = t[np.isclose(t["threshold"], threshold)].set_index("program")
         pm = analysis.per_mutant(r, threshold=threshold)
         own = 100 * pm.groupby(["program", "method"])["pass1"].mean().unstack()
-        if set(own.index) != set(t.index) or not np.allclose(own[METHODS], t.loc[own.index, METHODS], atol=0.051):  # stored to 0.1
+        shared = [m for m in METHODS if m in t.columns]
+        if set(own.index) != set(t.index) or not np.allclose(own[shared], t.loc[own.index, shared], atol=0.051):  # stored to 0.1
             raise ValueError(f"{b}: noise_eval per-program table disagrees with the evaluation runs")
-        t = t[HEADLINE].copy()
+        t = t.assign(BFS=own["BFS"])[HEADLINE].copy()
         t.insert(0, "mutants", r.drop_duplicates("job_id").groupby("program").size())
         out[b] = t.sort_index()
     return out
@@ -435,19 +477,20 @@ def per_program(version: str, runs: dict[str, pd.DataFrame], threshold: float) -
 def per_program_figure(tables: dict[str, pd.DataFrame], summaries: dict[str, pd.DataFrame], threshold: float,
                        version: str):
     """pass@1 of each program (one line per program through GBPR's starts: compiled, then the
-    initialization sweep from rescaled at alpha 0 to Xavier at alpha 1; GP apart, unjoined) and
+    initialization sweep from rescaled at alpha 0 to Xavier at alpha 1; GP and BFS apart, unjoined) and
     the pooled pass@1 over all mutants (black tick), per benchmark. Tied programs are spread
     side by side. Programs of the noise pilot (F63, F64: picked because these references fell
     short on them) are drawn darker. RaspBugs' four programs are named."""
     from matplotlib.lines import Line2D
 
-    gbpr = HEADLINE[:-1]
+    gbpr = [m for m in HEADLINE if m not in SYMBOLIC]
     fig, axes = plt_subplots(1, len(tables), size(0.4), sharey=True)
     for ax, (b, t) in zip(axes, tables.items()):
         named = len(t) <= 4
         # a gap after compiled: compiled -> rescaled changes the scale, not alpha
         xs = {m: i + (0.5 if i else 0) for i, m in enumerate(gbpr)}
-        xs["GP"] = xs[gbpr[-1]] + (2.2 if named else 1.1)
+        for i, m in enumerate(SYMBOLIC):
+            xs[m] = xs[gbpr[-1]] + (2.2 if named else 1.1) + i
         x = {m: spread_ties(t[m], xs[m]) for m in HEADLINE}
         pilot = t.index.isin([p for bb, p in NOISE_PILOT.programs if bb == b])
         for j, (prog, row) in enumerate(t.iterrows()):
@@ -470,7 +513,7 @@ def per_program_figure(tables: dict[str, pd.DataFrame], summaries: dict[str, pd.
                     solid_capstyle="butt")
         ax.set_title(f"{TITLES[b]} ({len(t)} programs)")
         ax.set_xticks(list(xs.values()), [TICKS[m] for m in xs], rotation=90)
-        ax.set_xlim(-0.6, xs["GP"] + 0.6)
+        ax.set_xlim(-0.6, xs[SYMBOLIC[-1]] + 0.6)
         ax.set_ylim(-2, 102)
         ax.grid(False, axis="x")
     axes[0].set_ylabel("pass@1 per program (%)")
@@ -543,9 +586,9 @@ def tuning_choices(version: str):
 @click.command()
 @click.option("--version", default="v2", show_default=True)
 def main(version):
-    summaries = headline_summaries(version)
     loaded = {b: load(version, b) for b in BENCHMARKS_ORDER}
     runs = {b: r for b, (r, _) in loaded.items()}
+    summaries = headline_summaries(version, runs)
     before = {b: ev.drop_duplicates("job_id")["initial_test_accuracy"] for b, (_, ev) in loaded.items()}
     for b, (r, _) in loaded.items():
         print(f"{b}: {r['job_id'].nunique()} mutants, {len(r)} runs ({r.groupby('arm').size().to_dict()})")
@@ -560,6 +603,7 @@ def main(version):
     cost_table(runs, version)
     accuracy_figure(runs, before, version)
     for th in THRESHOLDS:
+        budget_figure(runs, th, version)
         by_order_figure(runs, th, version)
         time_figure(runs, th, version)
         size_figure(runs["tracrbench"], th, version)

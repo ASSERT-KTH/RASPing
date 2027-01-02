@@ -74,6 +74,34 @@ def gp_runs(df: pd.DataFrame, benchmark: str) -> pd.DataFrame:
     return d
 
 
+def bfs_experiment(benchmark: str) -> str:
+    """results/<version>/<this>/: BFS's records of the evaluation mutants (F67), collected with
+    `experiments/symbolic_baselines/collect.py --method bfs --benchmark <b> --out-dir ...`."""
+    return f"bfs_evaluation_{benchmark}"
+
+
+def bfs_runs(df: pd.DataFrame, benchmark: str) -> pd.DataFrame:
+    """BFS's records of the evaluation mutants (arm "BFS", one deterministic run each, seed 0),
+    at `EvaluationDesign.bfs_budget`, checked complete and free of workers killed below GP's
+    memory limit (the same rule as GP, F37)."""
+    from rasping.results import mutant_table
+
+    ids = [m.job_id for m in tuning.evaluation_mutants(benchmark)]
+    d = df[df["job_id"].isin(ids) & (df["budget"] == EVALUATION.bfs_budget)]
+    if d["job_id"].duplicated().any():
+        raise ValueError(f"{benchmark}: several BFS records for {d.loc[d['job_id'].duplicated(), 'job_id'].tolist()[:5]}")
+    mem = d["mem_limit_gb"].astype(float) if "mem_limit_gb" in d else pd.Series(float("nan"), index=d.index)
+    killed = (d["num_killed"].fillna(0) > 0) & ~(mem >= GP_TUNING.kill_limit_gb)
+    if killed.any():
+        raise ValueError(f"{killed.sum()} BFS runs had workers killed below {GP_TUNING.kill_limit_gb} GB (F37); "
+                         f"rerun them with --mem-gb {GP_TUNING.kill_limit_gb}\n{d.loc[killed, 'job_id'].tolist()}")
+    d = d.drop(columns=[c for c in ("program", "mutation_order") if c in d]).merge(
+        mutant_table()[["job_id", "program", "mutation_order"]], on="job_id")
+    d = d.assign(arm="BFS", seed=0, test_accuracy=d["test_acc"])
+    analysis.check_complete(d, ids, ["BFS"], [0])
+    return d
+
+
 def tuned_vs_untuned(ev: pd.DataFrame, untuned: pd.DataFrame, threshold: float) -> pd.DataFrame:
     """Per start: pass@1 tuned and untuned on the mutants complete in both, and the paired
     difference with CIs over mutants and over programs."""

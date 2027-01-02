@@ -110,7 +110,7 @@ REPAIR_EXPERIMENTS = ("main_repair", "tracrbench_repair", "interpbench_repair", 
                       "spec_size", "init_control", "init_pilot", "trajectories",
                       "evaluation_tracrbench", "evaluation_raspbugs", "evaluation_interpbench", "noise_pilot",
                       "noise_tuning", "noise_evaluation_interpbench", "noise_evaluation_raspbugs",
-                      "noise_evaluation_tracrbench")
+                      "noise_evaluation_tracrbench", "spec_size_starts")
 
 
 def _cli():

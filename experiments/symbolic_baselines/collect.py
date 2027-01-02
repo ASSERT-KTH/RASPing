@@ -19,8 +19,11 @@ import click
 
 from rasping.baselines import METHODS, experiment, records, run_dir
 from rasping.benchmarks import BENCHMARKS
-from rasping.config import BASELINE_BUDGET, RUNS_DIR
+from rasping.config import BASELINE_BUDGET, EVALUATION, RUNS_DIR
 from rasping.results import results_dir
+
+#: record fields kept with --evaluation (run_row drops them)
+EVALUATION_FIELDS = ("eval_timeout", "max_depth", "val_acc", "val_error", "mem_limit_gb")
 
 
 @click.command()
@@ -32,7 +35,15 @@ from rasping.results import results_dir
 @click.option("--runs-dir", type=click.Path(path_type=Path), default=RUNS_DIR, show_default=True)
 @click.option("--out-dir", type=click.Path(path_type=Path), default=None,
               help="Write the tables here instead of results/<version>/symbolic_baselines")
-def main(version, benchmark, method, budget, runs_dir, out_dir):
+@click.option("--evaluation", is_flag=True,
+              help="BFS of the tuned evaluation (F67): write results/<version>/bfs_evaluation_<benchmark>/ and keep "
+                   "the record fields its analysis checks (EVALUATION_FIELDS)")
+def main(version, benchmark, method, budget, runs_dir, out_dir, evaluation):
+    if evaluation:
+        if method != "bfs" or budget != EVALUATION.bfs_budget:
+            raise click.UsageError(f"--evaluation collects --method bfs at --budget {EVALUATION.bfs_budget}")
+        if out_dir is None and version is not None:
+            out_dir = results_dir(version, f"bfs_evaluation_{benchmark}")
     if out_dir is None:
         if version is None:
             raise click.UsageError("give --version (or --out-dir)")
@@ -42,7 +53,10 @@ def main(version, benchmark, method, budget, runs_dir, out_dir):
         if not src.is_dir():
             print(f"skip {m}: no records in {src}")
             continue
-        runs, hist = records.tables(records.load_records(src), m, budget)
+        recs = records.load_records(src)
+        runs, hist = records.tables(recs, m, budget)
+        if evaluation:  # the killed-worker rule needs the memory limit of each run (F37)
+            runs = runs.assign(**{f: [r.get(f) for r in recs] for f in EVALUATION_FIELDS})
         runs_path, hist_path = records.table_paths(out_dir, m, budget)
         records.write_csv(runs, runs_path)
         records.write_csv(hist, hist_path)

@@ -1411,6 +1411,50 @@ weights and training numerics (`tests/test_golden.py`).
 - **Not changed:** the rules stay as fixed before results (CLAUDE.md). The paper can note it;
   a sensitivity without index_parity is cheap if wanted.
 
+### F67 — BFS in the tuned evaluation; specification size for the starts — `decision` (Jan 2, 2027)
+- **Why:** the TMLR decision asks for the random-initialization study "compared against the
+  symbolic baselines" (plural) and "across specification sizes" (cF3q: "needs many
+  examples"). The tuned evaluation had only GP; v2 had no spec-size study (v1's is compiled
+  only, pre-tuning). The user's decisions, Jan 2, after the evaluation results.
+- **BFS (`EvaluationDesign.bfs_budget`, = GP's budget 5,000):** one deterministic run per
+  evaluation mutant, nothing to tune, the symbolic baselines' defaults (eval timeout 30 s, no
+  depth limit). Records in `runs/symbolic_baselines[_<b>]/bfs_budget5000/`, collected with
+  `experiments/symbolic_baselines/collect.py --method bfs --evaluation` into
+  `results/v2/bfs_evaluation_<b>/` (keeps `mem_limit_gb`, which the killed-worker rule needs).
+  - RaspBugs: the existing 847 records (805 evaluation mutants), identical to the committed
+    table; pass@1 70.1% (above xavier's 67.0 at 1.0, below GP's 76.3).
+  - TracrBench: 703 of 1,014 reused from the older TracrBench worktree (commit bcdb21c72's code;
+    BFS search, `baselines/common.py` and TracrBench data unchanged since; every record's
+    source matches the current manifest; pre-launch review); 311 new runs. Two reused records
+    had workers killed with no recorded limit, so they are rerun at 128 GB (GP's rule, F37).
+  - InterpBench: 326 new runs. 32 GB, 24 h per CPU job (the longest TracrBench run took 16 h).
+  - Analysis: arm "BFS" in every evaluation figure and table (`evaluation/analyze.py:bfs_runs`
+    refuses incomplete data and killed-worker records below 128 GB), plus `eval_budget_<t>`
+    (GP and BFS pass@1 against candidates evaluated, for Zf9r's budget question).
+- **Spec size (`config.SpecSizeDesign`, `experiments/spec_size_starts/`):** RaspBugs' 805
+  evaluation mutants x rescaled, mixed:0.25, xavier (tuned rates) x N in 100, 1k, 5k, 10k, 25k
+  (validation N // 8), seed 1; N = 40k reuses the evaluation's seed-1 runs. alpha 0.25 was
+  picked after the evaluation (descriptive). compiled is not rerun.
+  - **Review fix (before launch):** epochs and patience are scaled so every N has the
+    evaluation's gradient-step budget and patience (78,500 steps). Unscaled, N = 100 would get
+    500 steps of patience, and F2 showed short patience stops rescaled early but not xavier, so
+    the small-N comparison would have measured the stopping rule.
+  - Caveat: at each N all mutants of a program share one subsample (seed 1); mutant CIs leave
+    out the draw of the specification.
+  - Cost (revised by the fix): each run now trains about as many steps as a full-size run,
+    about 5,600 run-hours (mean run times of the evaluation), roughly 700 GPU-h at 8 per A100.
+- **Pre-launch review fixes:** the BFS launcher's `--evaluation` requires bfs at the budget;
+  `--rerun-killed` (with `--mem-gb 128`) moves killed records aside and submits only those;
+  collection keeps `mem_limit_gb`; tests in `tests/test_spec_size_starts.py`.
+
+### F68 — On InterpBench the symbolic baselines score unscored positions — `open` (Jan 2, 2027)
+- **Evidence (pre-launch review):** `baselines/common.py` compares a candidate's outputs with the
+  target list including `None` positions; GBPR masks them (`data.UNSCORED`). Every test target
+  has `None` in case_01, case_06, case_13 and case_38.
+- **Impact:** GP and BFS need to match positions GBPR ignores on those 4 programs, a slightly
+  stricter criterion than GBPR's there; GP and BFS stay comparable with each other. Probably
+  small; not fixed (it would change the registered GP evaluation). The paper can note it.
+
 ### F34 — Golden training numerics are only bit-exact on the recording machine — `fixed` (test)
 - **Evidence:** CI (GitHub runner, 4 vCPUs) failed `test_golden_training` for most_freq, sort
   and shuffle_dyck. Pinning this machine to 4 or 1 cores (`taskset`) fails it too. Compiled

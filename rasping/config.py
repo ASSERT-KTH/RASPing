@@ -6,6 +6,7 @@ new constant that more than one script uses, add it here.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -400,12 +401,18 @@ class EvaluationDesign:
                `GPTuningDesign`'s choice (F60; `results/v2/gp_tuning/runs.csv`): population
                and tournament `gp_setting`, budget, timeout and memory rule as tuned, in
                `runs/gp_evaluation_<benchmark>/` (`experiments/gp_evaluation/`).
+    BFS        added Jan 2, 2027 (the user's decision, after the results; F67), for the
+               reviewers' "symbolic baselines": BFS at `bfs_budget` (GP's budget) on the same
+               mutants, one run each (deterministic, nothing to tune), with the symbolic
+               baselines' defaults (`experiments/symbolic_baselines/run.py`), in
+               `runs/symbolic_baselines[_<benchmark>]/bfs_budget<B>/`.
     """
 
     learning_rates: tuple = (("compiled", 3e-4), ("rescaled", 3e-4), ("xavier", 1e-3))
     seeds: tuple = (1, 2, 3)
     benchmarks: tuple = ("tracrbench", "raspbugs", "interpbench")
     gp_setting: tuple = (128, 2)
+    bfs_budget: int = BASELINE_BUDGET
     logit_scale: float = TUNING.logit_scale
     adam_eps: float = TUNING.adam_eps
     selection: str = TUNING.selection
@@ -553,3 +560,58 @@ class NoiseEvaluationDesign:
 
 
 NOISE_EVALUATION = NoiseEvaluationDesign()
+
+
+@dataclass(frozen=True)
+class SpecSizeDesign:
+    """Specification size for the starts (Jan 2, 2027; the user's decision, fixed before any
+    run). Answers the TMLR decision's request for the random-initialization study "across
+    specification sizes" and cF3q's "needs many examples".
+
+    benchmark  RaspBugs, its 805 evaluation mutants (`tuning.evaluation_mutants`).
+    starts     rescaled, mixed:0.25 and xavier, each at its tuned rate (`EvaluationDesign`,
+               `NoiseEvaluationDesign`). alpha 0.25 was picked after the evaluation (the highest
+               pooled pass@1 on RaspBugs and InterpBench); this study is descriptive. compiled is
+               not rerun: the v1 ablation (compiled, v1 settings) is its only spec-size data and
+               is not comparable.
+    sizes      `n_train` in `sizes`, validation `n_train // 8` examples; both are seeded
+               subsamples of the splits (`repair --n-train/--n-val`, subsample seed = `seed`).
+               N = 40,000 (validation 5,000 = 40,000 // 8) is the tuned evaluation's runs at
+               `seed`, reused, not rerun.
+    seed       one seed, 1 (the evaluation's first).
+    training   as the tuned evaluation (selection, logit scale, Adam eps, batch size), with the
+               epoch cap and the early-stopping patience scaled so that every N gets the same
+               budget and patience *in gradient steps* as N = 40,000 (`epochs_and_patience`):
+               an epoch is ceil(N / batch) steps, so unscaled epoch counts would give N = 100
+               500 steps of patience instead of 78,500, and F2 showed short patience stops
+               rescaled early but not xavier (pre-launch review). Only the data changes.
+               Validation still runs every `TrainConfig.val_every` epochs.
+    caveat     the subsample seed is the same for every run, so at each N all mutants of a
+               program train on the same examples; mutant CIs leave out the draw of the
+               specification (as in v1).
+    runs       `runs/spec_size_starts/<program>/<job_id>/<start>_<settings>_n<N>_seed_<s>/`.
+    readout    pass@1 at each threshold per start and N (mutant CIs), per program; test sets
+               are the full test splits.
+    """
+
+    sizes: tuple = (100, 1000, 5000, 10000, 25000)
+    reused_size: int = 40000
+    starts: tuple = ("rescaled", "mixed:0.25", "xavier")
+    seed: int = 1
+    benchmark: str = "raspbugs"
+    experiment: str = "spec_size_starts"
+
+    def learning_rate(self, start: str) -> float:
+        lrs = dict(EVALUATION.learning_rates) | dict(NOISE_EVALUATION.learning_rates or ())
+        return lrs[start]
+
+    def epochs_and_patience(self, n_train: int) -> tuple[int, int]:
+        """(epoch cap, patience in epochs) at `n_train` with the gradient-step budget and
+        patience of `TrainConfig` at `reused_size` (the tuned evaluation's N)."""
+        steps = lambda n: math.ceil(n / TrainConfig.batch_size)  # noqa: E731 (train.py keeps partial batches)
+        ref, here = steps(self.reused_size), steps(n_train)
+        return (math.ceil(TrainConfig.n_epochs * ref / here),
+                math.ceil(TrainConfig.early_stopping_patience * ref / here))
+
+
+SPEC_SIZE = SpecSizeDesign()
