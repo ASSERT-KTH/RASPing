@@ -154,3 +154,44 @@ def test_thresholds_constant():
     from rasping.config import THRESHOLD, THRESHOLDS
 
     assert THRESHOLDS[0] == THRESHOLD and THRESHOLDS[-1] == 1.0
+
+
+def test_share_at_least_is_pass1_at_the_threshold():
+    acc = np.array([1.0, 1.0, 0.995, 0.99, 0.5, 0.0])
+    s = analysis.share_at_least(acc, [0.0, 0.99, 1.0, 1.01])
+    assert np.allclose(s, [100, 400 / 6, 200 / 6, 0])
+    # the evaluation figure's test-error form: error <= x
+    err = 100 * (1 - acc)
+    assert np.isclose(analysis.share_at_least(-err + 1e-9, [-0.0])[0], 200 / 6)  # pass@1 at = 1
+    assert np.isclose(analysis.share_at_least(-err + 1e-9, [-1.0])[0], 400 / 6)  # pass@1 at >= 0.99
+
+
+def test_share_repaired_within():
+    seconds = [10, 20, 30, 40]
+    repaired = [True, False, True, True]
+    s = analysis.share_repaired_within(seconds, repaired, [5, 10, 25, 40, 1000])
+    assert np.allclose(s, [0, 25, 25, 75, 75])  # the last value is pass@1 over runs
+
+
+def test_held_matrix_holds_stopped_runs():
+    c = pd.DataFrame({"job_id": ["a"] * 3 + ["b"], "init": "x", "seed": 1,
+                      "val_eval": [0, 1, 2, 0], "val_acc": [0.1, 0.5, 0.9, 0.3]})
+    m = analysis.held_matrix(c)
+    assert m.tolist() == [[0.1, 0.5, 0.9], [0.3, 0.3, 0.3]]
+    assert analysis.held_matrix(c, length=2).tolist() == [[0.1, 0.5], [0.3, 0.3]]
+
+
+def test_held_matrix_holds_at_best():
+    c = pd.DataFrame({"job_id": ["a"] * 3 + ["b"] * 2, "init": "x", "seed": 1,
+                      "val_eval": [0, 1, 2, 0, 1], "val_acc": [0.1, 0.9, 0.5, 0.3, 0.2]})
+    m = analysis.held_matrix(c, length=4, hold="max")
+    assert m.tolist() == [[0.1, 0.9, 0.5, 0.9], [0.3, 0.2, 0.3, 0.3]]
+    with pytest.raises(ValueError):
+        analysis.held_matrix(c, hold="first")
+
+
+def test_distribution_helpers_refuse_nan():
+    with pytest.raises(ValueError):
+        analysis.share_at_least([np.nan, 0.5], [0, 1])
+    with pytest.raises(ValueError):
+        analysis.share_repaired_within([np.nan, 3], [True, True], [1, 10])

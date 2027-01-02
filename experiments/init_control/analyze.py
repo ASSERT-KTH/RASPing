@@ -15,9 +15,11 @@ import pandas as pd
 from rasping import analysis
 from rasping.config import PROGRAMS, TrainConfig
 from rasping.results import load_runs, results_dir
+from rasping.style import AXIS, NEUTRAL, color, paper_style, size
 from rasping.tables import latex_table, pct, save_figure, tt, write_table
 
-PALETTE = {"random_wins": "#C44E52", "tie": "#8C8C8C", "buggy_wins": "#4C72B0"}
+#: buggy init is the compiled start, random init is Xavier (`rasping.style.METHOD_COLORS`)
+PALETTE = {"random_wins": color("xavier"), "tie": NEUTRAL, "buggy_wins": color("compiled")}
 
 
 def half_up(x):
@@ -39,19 +41,24 @@ def table2(summary, version):
     write_table(version, "table2_init_control.tex", tex)
 
 
+@paper_style
 def figure9(pm, version):
-    fig, axes = plt.subplots(1, 4, figsize=(16, 4.2), sharex=True, sharey=True)
+    fig, axes = plt.subplots(1, 4, figsize=size(0.33), sharex=True, sharey=True)
     for ax, program in zip(axes, PROGRAMS):
         sub = pm[pm["program"] == program]
-        for outcome, color in PALETTE.items():
+        for outcome, c in PALETTE.items():
             s = sub[sub["outcome"] == outcome]
-            ax.scatter(100 * s["buggy_acc"], 100 * s["random_acc"], color=color, s=55, alpha=0.8,
-                       label=outcome.replace("_", " "))
-        ax.plot([0, 100], [0, 100], "k--", lw=1, alpha=0.5)
-        ax.set(xlim=(-3, 103), ylim=(-3, 103), xlabel="Buggy-init test acc. (%)", title=program)
-    axes[0].set_ylabel("Random-init test acc. (%)")
-    axes[-1].legend(loc="lower right")
-    fig.tight_layout()
+            ax.scatter(100 * s["buggy_acc"], 100 * s["random_acc"], color=c, s=12, alpha=0.8,
+                       linewidth=0, label=outcome.replace("_", " "))
+        ax.plot([0, 100], [0, 100], color=AXIS, ls="--", lw=0.7, zorder=0)
+        ax.set(xlim=(-3, 103), ylim=(-3, 103), title=program, aspect="equal")
+        ax.set_xticks([0, 50, 100])
+        ax.set_yticks([0, 50, 100])
+        ax.grid(True, axis="both")
+    fig.supxlabel("Buggy-init test accuracy (%)")
+    axes[0].set_ylabel("Random-init\ntest accuracy (%)")
+    fig.legend(*axes[-1].get_legend_handles_labels(), loc="outside upper center", ncols=3,
+               markerscale=1.5)
     save_figure(fig, version, "fig9_init_control_pairs.pdf")
 
 
@@ -64,22 +71,23 @@ def _held_matrix(val: pd.DataFrame, n: int) -> np.ndarray:
 RUN = ["job_id", "seed"]
 
 
+@paper_style
 def figure10(buggy_val, random_val, version):
-    fig, axes = plt.subplots(1, 4, figsize=(16, 4.2), sharey=True)
+    fig, axes = plt.subplots(1, 4, figsize=size(0.3), sharey=True)
     for ax, program in zip(axes, PROGRAMS):
         # each panel spans the program's longest run (of either initialization)
         n = int(max(v[v["program"] == program]["val_eval"].max() for v in (buggy_val, random_val))) + 1
-        for label, val, color in (("buggy init", buggy_val, "tab:blue"),
-                                  ("random init", random_val, "tab:orange")):
+        for label, val, c in (("buggy init", buggy_val, PALETTE["buggy_wins"]),
+                              ("random init", random_val, PALETTE["random_wins"])):
             m = 100 * _held_matrix(val[val["program"] == program], n)
             x = np.arange(m.shape[1]) * TrainConfig.val_every
-            ax.plot(x, np.median(m, axis=0), color=color, label=label)
-            ax.fill_between(x, *np.percentile(m, [25, 75], axis=0), color=color, alpha=0.2)
-        ax.set(title=program, xlabel="Epoch", ylim=(0, 102))
-        ax.grid(True, alpha=0.3)
-    axes[0].set_ylabel("Validation accuracy (%)")
-    axes[0].legend(loc="lower right")
-    fig.tight_layout()
+            ax.plot(x, np.median(m, axis=0), color=c, lw=1.2, label=label)
+            ax.fill_between(x, *np.percentile(m, [25, 75], axis=0), color=c, alpha=0.2)
+        ax.set(title=program, ylim=(0, 102))
+        ax.grid(True, axis="both")
+    fig.supxlabel("Epoch")
+    axes[0].set_ylabel("Validation\naccuracy (%)")
+    axes[-1].legend(loc="lower right")  # sort's lower right is empty; hist's is under its curves
     save_figure(fig, version, "fig10_init_control_curves.pdf")
 
 

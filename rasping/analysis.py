@@ -511,3 +511,40 @@ def paired_difference_clustered(pm: pd.DataFrame, a: str, b: str, cluster: str =
             "diff": 100 * d, "ci_lo": 100 * lo, "ci_hi": 100 * hi, "cl_lo": 100 * clo, "cl_hi": 100 * chi,
             "macro": 100 * mac, "macro_lo": 100 * mlo, "macro_hi": 100 * mhi,
             "programs_a_better": int((by_prog > 0).sum()), "programs_b_better": int((by_prog < 0).sum())}
+
+
+# --------------------------------------------------------------------------- distributions
+
+def share_at_least(values, grid) -> np.ndarray:
+    """% of `values` at or above each point of `grid` (a survival curve). At a repair threshold
+    over per-run test accuracies this is pass@1 there, pooled over runs."""
+    v = np.asarray(values, dtype=float)
+    if np.isnan(v).any():
+        raise ValueError("share_at_least: NaN values (a missing result is not a pass)")
+    v = np.sort(v)
+    return 100 * (1 - np.searchsorted(v, np.asarray(grid, dtype=float), side="left") / len(v))
+
+
+def share_repaired_within(seconds, repaired, grid) -> np.ndarray:
+    """% of runs that are repaired and finished within each time of `grid` (seconds). At the
+    largest run time this is pass@1 pooled over runs."""
+    s = np.asarray(seconds, dtype=float)
+    if np.isnan(s).any():
+        raise ValueError("share_repaired_within: NaN run times")
+    n = len(s)
+    s = s[np.asarray(repaired, dtype=bool)]
+    return 100 * np.searchsorted(np.sort(s), np.asarray(grid, dtype=float), side="right") / n
+
+
+def held_matrix(curves: pd.DataFrame, value: str = "val_acc", index: str = "val_eval",
+                run: tuple = ("job_id", "init", "seed"), length: int | None = None,
+                hold: str = "last") -> np.ndarray:
+    """Runs x evaluations of `value`, each run held after it stops (so every run counts at
+    every evaluation): at its last value (`hold="last"`) or at its best (`hold="max"`, the
+    model a run selected on validation accuracy returns). `length` defaults to the longest run."""
+    if hold not in ("last", "max"):
+        raise ValueError(f"hold must be 'last' or 'max', not {hold!r}")
+    series = [g.sort_values(index)[value].to_numpy() for _, g in curves.groupby(list(run), sort=True)]
+    n = length or max(len(s) for s in series)
+    pad = (lambda s: s[-1]) if hold == "last" else (lambda s: s.max())
+    return np.array([np.concatenate([s[:n], np.full(max(0, n - len(s)), pad(s))]) for s in series])

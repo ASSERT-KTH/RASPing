@@ -44,6 +44,8 @@ uv run python scripts/reproduce_paper.py --version v1_tmlr   # -> paper_artifact
 | Fig 4, Fig 5 | `experiments/symbolic_baselines/analyze.py` | `main_repair/val_curves.csv.gz`, `symbolic_baselines/*` |
 | Table 8, Fig 8 | `experiments/spec_size/analyze.py` | `spec_size/*`, `main_repair/runs.csv` |
 | Table 2, Table 9, Fig 9, Fig 10 | `experiments/init_control/analyze.py` | `init_control/*`, `main_repair/*` |
+| v2: evaluation figures across benchmarks (`eval_pass1_<t>`, `eval_by_order_<t>`, `eval_accuracy`, `eval_curves`, `eval_time_<t>`, `eval_size_<t>`, `eval_paired_<t>`, `eval_per_program_<t>`, `tuning_sensitivity`) and tables (`eval_main_<t>`, `eval_cost`, `eval_per_program_<b>_<t>`); main text `_100`, appendix `_99`, F65 | `experiments/evaluation/analyze.py --benchmark <b>` for each benchmark, then `experiments/evaluation/plot.py --version v2` | `evaluation_<b>/{runs.csv,val_curves.csv.gz}`, `gp_evaluation_<b>/runs.csv`, `tuning`, `noise_tuning`, `gp_tuning` |
+| v2: initialization sweep (`figures/noise_sweep_{99,100}.pdf`, F64) | `experiments/noise_evaluation/analyze.py --benchmark <b>` for each benchmark, then `experiments/noise_evaluation/plot.py --version v2` | `noise_evaluation_<b>/runs.csv`, `evaluation_<b>/runs.csv`, `gp_evaluation_<b>/runs.csv` |
 | Fig 1, Fig 6 | `experiments/trajectories/plot.py` | raw `trajectory.pkl` (archive, or `experiments/trajectories/launch.py`) |
 | Table 4, §4 statistics | `tests/test_paper_numbers.py` | `mutants.csv` |
 
@@ -71,6 +73,7 @@ python experiments/main_repair/analyze.py --version v2
 | TracrBench GP / BFS (v2) | `experiments/symbolic_baselines/launch.py --benchmark tracrbench --method gp\|bfs` | `experiments/symbolic_baselines/collect.py --benchmark tracrbench` |
 | InterpBench repair (v2) | `experiments/main_repair/launch.py --benchmark interpbench` | `python -m rasping.results collect interpbench_repair` |
 | init pilot (v2) | `experiments/init_pilot/launch.py` | `python -m rasping.results collect init_pilot`, then `experiments/init_pilot/analyze.py` |
+| noisy starts (v2, F64) | `experiments/noise_tuning/launch.py`, then `experiments/noise_evaluation/launch.py --benchmark <b>` | `python -m rasping.results collect noise_evaluation_<b>`, then `experiments/noise_evaluation/analyze.py --benchmark <b>` and `plot.py` |
 | trajectories (§5.6) | `experiments/trajectories/launch.py` | — |
 
 To repair a single mutant locally:

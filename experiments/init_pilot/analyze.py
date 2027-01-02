@@ -20,6 +20,7 @@ import numpy as np
 from rasping import analysis
 from rasping.config import PROGRAMS, V1_EARLY_STOPPING_PATIENCE
 from rasping.results import load_runs
+from rasping.style import CYCLE, color, paper_style, size
 from rasping.tables import latex_table, pct, save_figure, tt, write_table
 
 ARMS = ["compiled", "xavier", "rescaled", "shuffled", "soft:50", "soft:30", "soft:10", "from"]
@@ -71,17 +72,18 @@ def paired_table(runs, version):
     write_table(version, "init_pilot_paired.tex", latex_table(header, rows))
 
 
+@paper_style
 def figure(t, version):
-    fig, ax = plt.subplots(figsize=(11, 4))
+    fig, ax = plt.subplots(figsize=size(0.38))
     width = 0.8 / len(t)
     x = np.arange(len(PROGRAMS) + 1)
     for i, r in enumerate(t.itertuples()):
         vals = [getattr(r, f"repaired_{p}") for p in PROGRAMS] + [r.repaired]
-        ax.bar(x + (i - len(t) / 2 + 0.5) * width, vals, width, label=LABELS[r.arm])
+        ax.bar(x + (i - len(t) / 2 + 0.5) * width, vals, width, label=LABELS[r.arm],
+               color=color(r.arm, CYCLE[i % len(CYCLE)]))
     ax.set_xticks(x, [*PROGRAMS, "all"])
     ax.set(ylabel="Repaired (%)", ylim=(0, 100))
-    ax.legend(fontsize=7, ncol=2, loc="upper left")
-    fig.tight_layout()
+    fig.legend(*ax.get_legend_handles_labels(), ncols=4, loc="outside upper center")
     save_figure(fig, version, "init_pilot_repaired.pdf")
 
 

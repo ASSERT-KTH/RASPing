@@ -220,6 +220,54 @@ def test_tracrbench_is_descriptive(monkeypatch, tmp_path):
     assert eval_analyze.rule(paired, "raspbugs") is False
 
 
+def _summary(drop=()):
+    """A fake summary table: every sweep arm, compiled and GP, at both thresholds."""
+    arms = ["compiled", "rescaled", *NOISE_EVALUATION.starts(), "xavier", "GP"]
+    return pd.DataFrame([{"method": m, "pass1": 50.0 + i, "ci_lo": 45.0 + i, "ci_hi": 55.0 + i, "threshold": th}
+                         for th in THRESHOLDS for i, m in enumerate(arms) if m not in drop])
+
+
+def test_sweep_figure_points_and_guards():
+    plot = load("experiments/noise_evaluation/plot.py")
+    pts = plot.sweep_points(_summary(), 0.99)
+    assert list(pts["alpha"]) == [0.0, *NOISE_EVALUATION.alphas, 1.0]
+    assert list(pts["method"]) == ["rescaled", *NOISE_EVALUATION.starts(), "xavier"]
+    assert list(pts["pass1"]) == [51.0, 52.0, 53.0, 54.0, 55.0]
+    assert plot.reference_levels(_summary(), 1.0) == {"compiled": 50.0, "GP": 56.0}
+    with pytest.raises(ValueError, match="mixed:0.5"):
+        plot.sweep_points(_summary(drop=("mixed:0.5",)), 1.0)
+    with pytest.raises(ValueError, match="GP"):
+        plot.reference_levels(_summary(drop=("GP",)), 1.0)
+    low = _summary().assign(ci_lo=lambda d: d["ci_lo"] - 60)  # below the floor (0)
+    tie = _summary().assign(pass1=lambda d: d["pass1"].where(d["method"] != "GP", 50.0))  # GP == compiled
+    texts = plot.sweep_figure({"raspbugs": tie}, 1.0).axes[0].texts
+    assert sorted(t.get_text() for t in texts) == ["GBPR, compiled 50", "GP 50"]
+    assert sorted(t.get_va() for t in texts) == ["bottom", "top"]  # one above, one below
+    with pytest.raises(ValueError, match="floor"):
+        plot.sweep_figure({"raspbugs": low}, 1.0)
+    assert [plot.thr_tag(t) for t in THRESHOLDS] == ["99", "100"]
+
+
+def test_sweep_figure_regenerates_the_committed_pdfs(monkeypatch, tmp_path):
+    """plot.py on the committed summaries reproduces the committed PDFs byte for byte."""
+    import shutil
+
+    from rasping import tables
+    from rasping.config import ARTIFACTS_DIR
+    plot = load("experiments/noise_evaluation/plot.py")
+    committed = [ARTIFACTS_DIR / "v2" / "figures" / f"noise_sweep_{plot.thr_tag(t)}.pdf" for t in THRESHOLDS]
+    if not all(p.exists() for p in committed):
+        pytest.skip("sweep figures not generated")
+    (tmp_path / "v2" / "tables").mkdir(parents=True)
+    for b in NOISE_EVALUATION.benchmarks:
+        name = f"noise_eval_{b}_summary.csv"
+        shutil.copy(ARTIFACTS_DIR / "v2" / "tables" / name, tmp_path / "v2" / "tables" / name)
+    monkeypatch.setattr(tables, "ARTIFACTS_DIR", tmp_path)  # artifact_path and save_figure read it at call time
+    plot.main(["--version", "v2"], standalone_mode=False)
+    for p in committed:
+        assert (tmp_path / "v2" / "figures" / p.name).read_bytes() == p.read_bytes()
+
+
 def test_evaluation_rates_are_the_tuning_choice():
     """`NoiseEvaluationDesign.learning_rates` is the noise tuning's choice, and the search was done."""
     from rasping.results import load_runs, results_dir

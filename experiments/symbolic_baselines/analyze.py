@@ -24,9 +24,10 @@ import pandas as pd
 from rasping import analysis
 from rasping.config import PROGRAMS, METHOD_LABEL, TrainConfig
 from rasping.results import load_runs, results_dir
+from rasping.style import color, paper_style, size
 from rasping.tables import save_figure
 
-COLORS = {"GP": "#1f77b4", METHOD_LABEL: "#2ca02c", "BFS": "#ff7f0e"}
+COLORS = {"GP": color("GP"), METHOD_LABEL: color("compiled"), "BFS": color("BFS")}  # v1: compiled start
 
 
 def _const_rate(series, sec_per_step):
@@ -91,9 +92,10 @@ def load_series(version: str, budget: int):
     return steps, times, order
 
 
+@paper_style
 def plot(series, order, time_axis: bool, version: str, name: str):
     orders = sorted(order[list(next(iter(series.values())))].unique())
-    fig, axes = plt.subplots(2, 3, figsize=(18, 9))
+    fig, axes = plt.subplots(2, 3, figsize=size(0.6), sharey=True)
     for ax, o in zip(axes.flat, orders):
         x_max, curves = 0, {}
         for m, s in series.items():
@@ -104,20 +106,21 @@ def plot(series, order, time_axis: bool, version: str, name: str):
             x_max = max(x_max, x[-1])
         for m in ("GP", METHOD_LABEL, "BFS"):
             x, y = curves[m]
-            ax.plot(x, y, label=m, color=COLORS[m])
+            ax.plot(x, y, label=m, color=COLORS[m], lw=1.3)
             if x[-1] < x_max:  # extend shorter curves with a dotted tail
-                ax.plot([x[-1], x_max], [y[-1], y[-1]], color=COLORS[m], ls="--", dashes=(1, 1))
+                ax.plot([x[-1], x_max], [y[-1], y[-1]], color=COLORS[m], lw=1.3, ls=(0, (1, 1.5)))
         n = sum(1 for j in series["GP"] if order[j] == o)
-        ax.set_title(f"Mutation Order: {o} ({n} buggy mutants)")
-        ax.set_xlabel("Time (s)" if time_axis
-                      else f"Evaluations ({METHOD_LABEL}: every {TrainConfig.val_every} epochs; GP/BFS: programs)")
-        ax.set_ylabel("% fixed programs")
-        ax.set_ylim(0, 100)
-        ax.grid(True, alpha=0.3)
-        ax.legend()
-    for ax in list(axes.flat)[len(orders):]:
+        ax.set_title(f"Order {o} ({n} mutants)")
+        ax.set_ylim(0, 101)
+        ax.grid(True, axis="both")
+    spare = list(axes.flat)[len(orders):]
+    for ax in spare:
         ax.axis("off")
-    fig.tight_layout()
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    (spare[0] if spare else axes.flat[0]).legend(handles, labels, loc="center" if spare else "best")
+    fig.supxlabel("Time (s)" if time_axis
+                  else f"Evaluations ({METHOD_LABEL}: every {TrainConfig.val_every} epochs; GP/BFS: programs)")
+    fig.supylabel("Fixed mutants (%)")
     save_figure(fig, version, name)
 
 

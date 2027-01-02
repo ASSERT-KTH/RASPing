@@ -9,6 +9,8 @@ per threshold `noise_eval_<benchmark>_{summary,paired,per_program,per_order,by_p
 registered rule (`NoiseEvaluationDesign`): every mixed start beats rescaled and xavier at 1.0,
 by the mutant-level CI with no program against on RaspBugs (confirmatory), by the
 program-clustered CI on InterpBench (secondary); TracrBench is descriptive, with no rule.
+Once all three benchmarks are analysed, `experiments/noise_evaluation/plot.py` draws the sweep
+figure from the summaries.
 """
 
 import importlib.util

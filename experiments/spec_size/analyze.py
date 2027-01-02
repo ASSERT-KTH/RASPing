@@ -16,6 +16,7 @@ import numpy as np
 from rasping import analysis
 from rasping.config import PROGRAMS, METHOD_LABEL
 from rasping.results import load_runs, results_dir
+from rasping.style import MUTED, paper_style, size
 from rasping.tables import latex_table, save_figure, write_table
 
 
@@ -58,26 +59,28 @@ def table8(t, version):
     write_table(version, "table8_spec_size.tex", latex_table(header, rows, midrule_before_last=True))
 
 
+@paper_style
 def figure8(t, version):
     ns = [int(c[2:]) for c in t.columns if c.startswith("N=")]
     orders = [o for o in t.index if o != "All"]
     colors = plt.cm.Blues(np.linspace(0.35, 1.0, len(orders)))
-    fig, (a, b) = plt.subplots(1, 2, figsize=(13, 4.8))
+    fig, (a, b) = plt.subplots(1, 2, figsize=size(0.4))
     for o, c in zip(orders, colors):
         y = [t.loc[o, f"N={n}"] for n in ns]
         a.plot(ns, y, "o-", color=c, label=f"Order {o}")
         b.plot(ns, np.array(y) - max(t.loc[o, "GP"], t.loc[o, "BFS"]), "o-", color=c, label=f"Order {o}")
-    b.axhline(0, color="black", ls="--", label="Symbolic baseline")
+    b.axhline(0, color=MUTED, ls="--", lw=1, label="Symbolic baseline")
     for ax in (a, b):
         ax.set_xscale("log")
         ax.set_xticks(ns, [f"{n // 1000}k" if n >= 1000 else str(n) for n in ns], rotation=45)
+        ax.minorticks_off()
         ax.set_xlabel("Specification size $N$")
-        ax.grid(True, alpha=0.3)
-        ax.legend()
+        ax.grid(True, axis="both")
+    a.legend(loc="upper left")
+    b.legend(*[x[-1:] for x in b.get_legend_handles_labels()], loc="lower right")
     a.set_ylabel("Pass rate (%)")
     a.set_ylim(0, 100)
     b.set_ylabel(f"{METHOD_LABEL} $-$ best symbolic (pp)")
-    fig.tight_layout()
     save_figure(fig, version, "fig8_spec_size.pdf")
 
 

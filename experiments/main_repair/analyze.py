@@ -56,6 +56,7 @@ from rasping.config import (
 )
 from rasping.programs import tracrbench_records
 from rasping.results import load_runs, mutant_table, results_dir
+from rasping.style import CYCLE, MUTED, NEUTRAL, TEXT_WIDTH, color, paper_style, size
 from rasping.tables import artifact_path, latex_table, pct, save_figure, tt, write_table
 
 
@@ -86,26 +87,43 @@ def table5(df, version):
                 latex_table(header, rows, midrule_before_last=True))
 
 
-def histograms(df, by, panels, title, version, name, ncols):
+@paper_style
+def histograms(df, by, panels, version, name, ncols):
     nrows = int(np.ceil(len(panels) / ncols))
-    fig, axes = plt.subplots(nrows, ncols, figsize=(5 * ncols, 3.8 * nrows), squeeze=False)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(TEXT_WIDTH, 1.9 * nrows + 0.3), squeeze=False)
     bins = np.linspace(0, 100, 51)
+    after_color = color("compiled")
     for ax, key in zip(axes.flat, panels):
         d = df[df[by] == key]
         before, after = 100 * d["before"], 100 * d["test_accuracy"]
-        ax.hist(before, bins=bins, color="tab:red", alpha=0.7, edgecolor="black", label=f"Before {METHOD_LABEL}")
-        ax.axvline(before.median(), color="darkred", ls="--", label=f"Median (Before): {before.median():.2f}%")
-        ax.hist(after, bins=bins, color="tab:green", alpha=0.7, edgecolor="black", label=f"After {METHOD_LABEL}")
-        ax.axvline(after.median(), color="darkgreen", ls="--", label=f"Median (After): {after.median():.2f}%")
-        label = key if by == "program" else f"Mutation Order {key}"
-        ax.set_title(f"{label}\n(Models: Before={len(d)}, After={len(d)})")
-        ax.set_xlabel("Accuracy (%)")
-        ax.set_ylabel("Count")
-        ax.legend(fontsize=7)
-    for ax in list(axes.flat)[len(panels):]:
+        # a same-colour edge keeps bins of one or two mutants visible as a sliver above the axis
+        ax.hist(before, bins=bins, color=NEUTRAL, alpha=0.85, edgecolor=NEUTRAL, linewidth=0.6,
+                label=f"before {METHOD_LABEL}")
+        ax.hist(after, bins=bins, color=after_color, alpha=0.75, edgecolor=after_color, linewidth=0.6,
+                label=f"after {METHOD_LABEL}")
+        ax.axvline(before.median(), color="#595959", ls="--", lw=1, label="median")
+        ax.axvline(after.median(), color=after_color, ls="--", lw=1)
+        # beside the after-median line, on its emptier side
+        right = after.median() < 60
+        ax.text(after.median() + (2 if right else -2), 0.97, f"median\nbefore {before.median():.2f}%\n"
+                f"after {after.median():.2f}%", transform=ax.get_xaxis_transform(),
+                ha="left" if right else "right", va="top", fontsize=6.5, color=MUTED)
+        label = key if by == "program" else f"Order {key}"
+        ax.set_title(f"{label} ({len(d)} mutants)")
+        ax.set_xlim(-3, 103)  # a median at 0% or 100% stays off the spine
+        ax.set_ylim(bottom=0)
+    for ax in axes[-1]:
+        ax.set_xlabel("Test accuracy (%)")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Mutants")
+    spare = list(axes.flat)[len(panels):]
+    for ax in spare:
         ax.axis("off")
-    fig.suptitle(title)
-    fig.tight_layout()
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    if spare:
+        spare[0].legend(handles, labels, loc="center")
+    else:
+        fig.legend(handles, labels, loc="outside upper center", ncols=3)
     save_figure(fig, version, name)
 
 
@@ -282,19 +300,24 @@ def v2_tables(pm, version, benchmark, prefix, starts, methods, base, group_keys,
         write_table(version, f"{prefix}baseline_budgets_{tag}.tex",
                     latex_table(["Budget (programs)", *base], rows))
 
-    fig, ax = plt.subplots(figsize=(6, 4))
+    pass1_by_order_figure(by_order, methods, orders, threshold, version, f"{prefix}pass1_by_order_{tag}.pdf")
+    return summary
+
+
+@paper_style
+def pass1_by_order_figure(by_order, methods, orders, threshold, version, name):
+    fig, ax = plt.subplots(figsize=size(0.38))
     for i, m in enumerate(methods):
         t = by_order[(by_order["method"] == m) & (by_order["mutation_order"] != "All")]
         x = t["mutation_order"].astype(int) + (i - (len(methods) - 1) / 2) * 0.06
         ax.errorbar(x, t["pass1"], yerr=[t["pass1"] - t["ci_lo"], t["ci_hi"] - t["pass1"]],
-                    marker="o", capsize=3, label=method_label(m))
+                    marker="o", color=color(m, CYCLE[i]), elinewidth=0.9, label=method_label(m))
     ax.set_xticks(orders)
     ax.set_xlabel("Mutation order")
-    ax.set_ylabel(f"pass@1 (%), repaired = test accuracy $\\geq$ {threshold:g}")
+    ax.set_ylabel(f"pass@1 (%)\nrepaired: test accuracy $\\geq$ {threshold:g}")
     ax.set_ylim(0, 100)
-    ax.legend(fontsize=7)
-    save_figure(fig, version, f"{prefix}pass1_by_order_{tag}.pdf")
-    return summary
+    fig.legend(*ax.get_legend_handles_labels(), loc="outside right upper")
+    save_figure(fig, version, name)
 
 
 @click.command()
@@ -313,12 +336,9 @@ def main(version, benchmark):
     print(f"{len(df)} mutants of {sorted(df['program'].unique())}")
     table1(df, version)
     table5(df, version)
-    histograms(df, "program", list(PROGRAMS),
-               f"Distribution of Correctness Accuracy by Program (Before and After {METHOD_LABEL})",
-               version, "fig3_accuracy_by_program.pdf", ncols=2)
-    histograms(df, "mutation_order", sorted(df["mutation_order"].unique()),
-               f"Distribution of Correctness Accuracy by Mutation Order (Before and After {METHOD_LABEL})",
-               version, "fig7_accuracy_by_order.pdf", ncols=3)
+    histograms(df, "program", list(PROGRAMS), version, "fig3_accuracy_by_program.pdf", ncols=2)
+    histograms(df, "mutation_order", sorted(df["mutation_order"].unique()), version,
+               "fig7_accuracy_by_order.pdf", ncols=3)
 
 
 if __name__ == "__main__":

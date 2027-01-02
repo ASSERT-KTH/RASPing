@@ -1168,8 +1168,13 @@ weights and training numerics (`tests/test_golden.py`).
   - Against xavier: +20.4, +9.9, +0.1 (`ci_lo` 17.7, 8.0, -0.9). xavier is ahead on 2
     programs for every alpha (reverse by 1.1, 0.3, 0.5 points; sort by 3.1, 5.2, 2.9), which
     fails the no-program-against condition.
-  - The gain is mostly most_freq: rescaled 2, xavier 6, mixed 70, 40, 10 (GP 80). Here the
-    smallest alpha is best, unlike the pilot, where 0.75 was.
+  - The gain is most_freq (273 of the 805 mutants): rescaled 2, xavier 6, mixed 70, 40, 10
+    (GP 80). It carries 22.7 of mixed:0.25's +28.3 over rescaled, and more than all of its
+    +20.4 over xavier (21.4); without most_freq, xavier is highest (98.1 vs 96.1-96.6, QA
+    audit). Here the smallest alpha is best, unlike the pilot, where 0.75 was.
+  - Without the 92 init-pilot mutants (the F61 sensitivity): compiled 40.8, rescaled 58.2,
+    xavier 66.2, mixed 87.0/75.8/66.3, the same picture (QA audit, recomputed from
+    runs.csv).
 - **Amendment (Jan 1, 2027, after both results; the user's decision):** the paper reports
   every alpha as a sweep from the compiled structure to random, not as a test that noise
   helps:
@@ -1198,33 +1203,213 @@ weights and training numerics (`tests/test_golden.py`).
     InterpBench, all of the gain is in the pilot programs (pass@1 at 1.0: rescaled 53,
     xavier 64, mixed 84/79/76); on the other 206 mutants rescaled, xavier and every mixed
     start are at about 90 (compiled 70, GP 91).
+- **Tuned rates differ (the whole sweep; for the record):** each point uses its own tuned rate
+  (rescaled 3e-4; every alpha and xavier 1e-3), all chosen by the same tuning procedure, so
+  each start is compared at its best setting (the user, Jan 2: not a soundness issue; the paper
+  text mentions it). The rescaled -> mixed:0.25 step also changes the rate. The pilot (F63) gives
+  only a partial check: at the same rate (1e-3), the mixed starts were 8.8-10.7 points above
+  rescaled (mutant CI above zero, program-clustered CI touching zero), while rescaled gained
+  only 1.9 points from 3e-4 to 1e-3.
 - **TracrBench result (Jan 1, 2027; `results/v2/noise_evaluation_tracrbench/`, 9,126 runs;
   descriptive, no rule):** one packed job was cancelled by the account's GPU run-minutes
   limit (`AssocGrpGRESRunMinutes`); its 12 runs were rerun at `--pack 4`, so none are
   missing. About 256 GPU-h. pass@1 at 1.0, pooled: compiled 81.0, rescaled 95.2, xavier 97.7,
   mixed:0.25 96.7, mixed:0.5 96.6, mixed:0.75 96.8, GP 81.7. At 0.99 every mixed start is at
   100, as xavier is (rescaled 99.7).
-  - Every alpha is between the two ends: above rescaled by 1.3-1.5 (mutant `ci_lo` > 0,
-    programs split about evenly) and below xavier by 1.0-1.2 (mutant `ci_hi` < 0,
-    program-clustered CI across zero). The curve is flat in alpha.
+  - Every alpha is between the two ends: above rescaled by 1.3-1.5 (mutant `ci_lo` > 0) and
+    below xavier by 1.0-1.2 (mutant `ci_hi` < 0, program-clustered CI across zero). The curve
+    is flat in alpha. The gain over rescaled comes from a few order-statistic programs
+    (compute_median, set_to_median, sorting); by program, rescaled is ahead on 13, 15, 17
+    against 13, 11, 12 for alpha 0.25, 0.5, 0.75.
   - Per program, the mixed starts recover most of the better end, whichever end that is.
     Where rescaled beats xavier, they land near rescaled (rank: rescaled 100, xavier 80,
     mixed:0.25 94; zero_if_less_than_previous 100 / 87 / 98). Where xavier beats rescaled,
-    they land near xavier (compute_median 41 / 100 / 87; sorting 54 / 100 / 83).
-    sum_with_next is the exception (94 / 94 / 70).
+    they land near xavier (compute_median 41 / 100 / 87; sorting 54 / 100 / 83). But 4-7
+    programs per alpha fall more than 5 points below both ends (e.g. sum_with_next
+    94 / 94 / 70).
   - Pilot programs vs the rest: rescaled 86.7 / 99.6, xavier 93.5 / 99.9, mixed 91.4-91.9 /
     99.2-99.4.
+- **Across benchmarks:** where both ends are low, the mixed starts can beat both (RaspBugs
+  most_freq: rescaled 2, xavier 6, alpha 0.25 70; InterpBench case_22: 7 / 43 / 65-85;
+  case_17: 30 / 48 / 67, 48, 60, so alpha 0.5 only ties xavier). Both InterpBench programs
+  are pilot-selected, so the regression-to-the-mean caveat applies to them (QA audit, Jan 2).
+- **Presentation (Jan 2, 2027; the user's decision, option A):** the sweep is a main-text
+  result, and every alpha is a row of the headline table and figure (`eval_main_<t>.tex`,
+  `eval_pass1_<t>.pdf`, rows in sweep order: compiled, rescaled, alpha 0.25 / 0.5 / 0.75, Xavier,
+  GP), with no row highlighted. Making alpha 0.25 "the method" was considered and set aside:
+  it would be a pick on evaluation results (tuning ties every alpha at 116/116), the
+  registered rule is False, its RaspBugs gain is mostly most_freq, and it trails Xavier on
+  TracrBench (96.7 vs 97.7). The text may say alpha 0.25 has the highest pass@1 on RaspBugs
+  and InterpBench, as a description.
+- **Fresh-seed references not pursued (the user's decision, Jan 1):** rerunning the InterpBench
+  references at new seeds, to remove the regression-to-the-mean caveat, is set aside. The same
+  holds for TracrBench, whose references are reused in the same way. No alpha
+  or rate was picked on those programs; the pilot only checked whether mixing the starts works
+  at all. The caveat stays in the text.
+- **Figure (Jan 1): `paper_artifacts/v2/figures/noise_sweep_{100,99}.pdf`**, from
+  `experiments/noise_evaluation/plot.py --version v2` (reads the three `_summary.csv`). It shows
+  pass@1 against alpha per benchmark, with compiled and GP as reference lines. A QA audit
+  (five lenses, each verified) changed:
+  - the x-axis label, from "share of variance drawn at random" to the formula. Tensors that
+    compile to all zeros get only the noise term, so alpha also sets how strongly unused
+    layers start switched on. They are about a third of the weight parameters in the
+    most_freq, reverse and sort reference programs and none in hist (QA audit, compiled);
+  - the alpha = 0 point, now hollow with a dashed segment to 0.25, since the rate changes there;
+  - per-point error bars in place of a band interpolated between grid points;
+  - the reference labels ("compiled start", with values), print size and grayscale contrast;
+  - guards for missing points or references and values below the axis floor, plus tests,
+    including byte-identical regeneration;
+  - second round: error bars drawn above the markers (TracrBench's were hidden), an explicit
+    Agg canvas (the layout, and so the PDF bytes, depended on the matplotlib backend), the
+    y-label wording, and one reference label below its line even on a tie.
+  - third change (Jan 2): drawn in the shared paper style (`rasping.style`, F65), with the
+    references in their methods' colours (GP vermillion, compiled blue).
+  - fourth change (Jan 2, the user's decision): the figure and caption explain the result
+    simply. The rate marking (hollow alpha-0 point, dashed segment), the formula x-label and the
+    long caption caveats are gone. The different tuned rates are not a soundness issue: every
+    start's rate was chosen by the same tuning procedure on the same tuning split. The paper
+    text says the starts have slightly different tuned hyper-parameters.
 
-  - **Confound:** each point uses its own tuned rate (rescaled 3e-4; every alpha and xavier
-    1e-3), so the rescaled -> mixed:0.25 step also changes the rate. The pilot (F63) gives
-    only a partial check: at the same rate (1e-3), the mixed starts were 8.8-10.7 points above
-    rescaled (mutant CI above zero, program-clustered CI touching zero), while rescaled gained
-    only 1.9 points from 3e-4 to 1e-3.
+  The caption says: pass@1 (%) against alpha per benchmark, 95% CIs over mutants, compiled and
+  GP as reference lines, and the repair threshold.
 
+  The 0.99 figure is for the appendix.
+
+### F65 — One figure style for the paper; stale pre-tuning v2 artifacts — `fixed` (style) / `open` (stale artifacts) (Jan 2, 2027)
+
+- **Style.** The figures were mostly matplotlib defaults drawn at 11–18 in and shrunk into the
+  page, so their type sizes differed (fig. 7's legends printed at about 3 pt), and one method
+  changed colour between figures (GP blue in fig. 4, red in the pass@1-by-order plots; GBPR
+  green in fig. 4). `rasping/style.py` now holds one style, applied with `@paper_style` to every
+  figure function: the TMLR text width (6.5 in) with 8 pt labels and 7 pt ticks, light y-grid,
+  no top or right spines, frameless legends, and one Okabe-Ito colour per method
+  (`METHOD_COLORS`: compiled blue, rescaled orange, Xavier green, mixed purple, GP vermillion,
+  BFS dark grey; greys for before-repair, ties and references).
+- **Contents unchanged.** Same data, panels, axes and values. Only presentation changed:
+  per-panel legends merged into one, axis labels shared across panels (`supxlabel`), the
+  histogram medians moved from legends to a note beside the median line, and the histograms'
+  suptitles dropped (the caption carries them). Regenerated: v1_tmlr figs. 3, 4, 5, 7, 8, 9
+  and 10, the v2 `eval_*_pass1_by_order_*` figures and `noise_sweep_*`. The tables came out
+  byte-identical, and the figures regenerate byte-identically, also under `MPLBACKEND=pdf`.
+  Figs. 1 and 6 (trajectories, `experiments/trajectories/plot.py`) need raw `trajectory.pkl`
+  files and keep the old style.
+- **Stale artifacts (open).** Rerunning `main_repair/analyze.py --version v2` changes the
+  committed `v2_*` tables and `v2_pass1_by_order_*` figures (pre-tuning v2 analysis, before
+  F59's dedupe), and `--benchmark tracrbench` now fails its completeness check (3,123 of
+  10,278 runs missing). The evaluation artifacts (`eval_*`, F61) supersede them. They were
+  left as committed; delete them or regenerate them deliberately, not as part of a restyle.
+- **v2 figure set (Jan 2, `experiments/evaluation/plot.py`).** Figures built from the tuned
+  evaluation (F61) and the tuned GP, replacing the v1-only figures in the resubmission (the v1
+  ones stay, restyled, for the record):
+  - `eval_pass1_<t>`: headline pass@1 per method and benchmark (no figure before);
+  - `eval_by_order_<t>`: the three per-benchmark by-order plots as one figure;
+  - `eval_accuracy`: % of runs with test error at most x (symlog axis, both thresholds marked),
+    with the buggy programs before repair. Replaces the before/after histograms (v1 figs. 3, 7)
+    and shows the near misses: every Xavier run is within 1% test error, 67% exact on RaspBugs;
+  - `eval_curves`: median and IQR validation accuracy over training per start (the v2 fig. 10).
+    Validation runs after 0-based epochs 0, 10, ..., so evaluation i follows 10i + 1 epochs;
+    v1 fig. 10 plots it at 10i (one epoch early; cosmetic, left as is);
+  - `eval_time_<t>`: % of runs repaired within a wall-clock time, GBPR vs GP. The caption must
+    give the hardware: GBPR runs shared a GPU 8 ways (`--pack 8`), GP ran on CPUs, and GBPR
+    runs end at early stopping, GP runs when the training set is fit;
+  - `eval_size_<t>`: TracrBench pass@1 by quartile of compiled parameters (797 to 3.4M);
+    InterpBench has no architectures table, so it is left out;
+  - `eval_paired_<t>`: forest plot of the paired differences, CIs over mutants and programs;
+  - `tuning_sensitivity`: tuning mutants repaired per learning rate (every start, mixed
+    included) and per GP setting. It shows what a reviewer will ask about: GP's choice
+    (population 128) is at the registered edge of its grid, still rising. The edge is by design
+    (F60): generation 0 alone uses 2,560 of the 5,000-program budget at 128, so larger
+    populations would spend it before evolving. The non-compiled GBPR starts sit near the
+    ceiling of the tuning split.
+  - tables `eval_main_<t>` (pass@1 [CI] per method x benchmark) and `eval_cost`
+    (median minutes per run, all runs and repaired runs).
+- **Main text vs appendix (Jan 2, 2027; the user's decision):** the main paper shows only
+  repaired = test accuracy 1 (every `_100` artifact, `eval_cost`, `eval_curves`,
+  `tuning_sensitivity`); the `_99` versions and `eval_accuracy` go to the appendix. So the
+  headline figure and table were split per threshold (`eval_pass1_<t>`, `eval_main_<t>`); the
+  figure now shows one filled point per method.
+- **Per-program breakdown (Jan 2, 2027):** `eval_per_program_<t>` (each program's pass@1 as a
+  line through GBPR's starts in sweep order, GP apart, pooled pass@1 marked) and
+  `eval_per_program_<b>_<t>.tex` (every program x headline method, pooled row last). Both read
+  `noise_eval_<b>_per_program.csv`, checked against the evaluation runs on the shared methods.
+- **QA audit (Jan 2, 2027; 4 reviewers + adversarial verifiers):** every number in the new
+  tables and figures was recomputed independently from `runs.csv` and matches (pass@1 to 0.1,
+  CIs to 0.2, all cost medians, the by-order, size, time and accuracy curves). Fixed:
+  - `eval_pass1`: the hollow >= 0.99 marker hid the filled = 1 marker where they coincide (GP
+    on every benchmark); since superseded by the per-threshold split (one point per method);
+  - `tuning_sensitivity`: xavier's curve was hidden under alpha 0.25's (identical counts);
+    the mixed starts now have their own panel, and the y label gives n = 116;
+  - `noise_sweep`: saved outside the style context (Type 3 fonts, wider padding); the
+    alpha 0 and 1 points now take the rescaled and Xavier colours;
+  - `eval_curves`: stopped runs were held at their last validation accuracy, not at the model
+    they return (the best; `held_matrix(hold="max")`);
+  - `eval_time`: the x axis started at 10 s, hiding GP runs repaired in under 10 s (5-25%);
+    labels now say "until the run ends";
+  - `eval_paired`: one x scale for all panels, filled points, a legend for the two CIs;
+  - fig3/fig7 (restyle): the before-median at 0% sat on the spine and 1-2-mutant bins hid
+    under it; the x axis now runs from -3 to 103 and bars have a same-colour edge;
+  - `share_at_least` / `share_repaired_within` raise on NaN (no NaN in current data);
+  - F64's case_17/case_22 sentence (both pilot-selected; alpha 0.5 only ties on case_17).
+
+  Left for the captions or the text: the cost table and time figure measure time to run end
+  (GBPR trains on through the 500-epoch patience; its first validation fit comes at about 2%
+  of its epochs) on different hardware; the RaspBugs program interval rests on 4 programs;
+  at 0.99 Xavier's bootstrap CI collapses to [100, 100]; `eval_size` CIs are over mutants
+  while size is largely a property of the program (58), and RaspBugs has sizes but is not
+  shown. Open, for a decision: InterpBench without case_14 (F62) reverses Xavier vs GP at 1.0
+  (85.9 vs 84.0; with it 80.7 vs 85.0); no rescaled run at 1e-3 exists on RaspBugs, so the
+  sweep's alpha 0 -> 0.25 step there also changes the rate (TracrBench tuning: rescaled gets 114 at 1e-3 vs 116 at 3e-4
+  on validation, so the rate alone is unlikely to explain +28 points).
+- **QA audit, round 2 (Jan 2, 2027; 4 reviewers + verifiers, with the TMLR decision letter):**
+  every value of the new tables (164 per-program rows, pooled rows, mutant counts) recomputed
+  from `runs.csv` with 0 mismatches; the sweep and evaluation summaries agree exactly on the
+  shared methods. Fixed:
+  - `eval_per_program`: RaspBugs names now have leader lines; tied dots (up to 38 TracrBench
+    programs at 100%) are spread side by side; a gap after compiled and "rescaled (alpha = 0)",
+    "Xavier (alpha = 1)" ticks; noise-pilot programs drawn darker (the F64 caveat);
+  - `eval_per_program_tracrbench_*.tex` in footnotesize (58 rows, one page);
+  - `eval_pass1`: 99.7 no longer prints as "100"; x label wording;
+  - `eval_curves` now shows the % of runs that fit the validation set after each epoch count:
+    median validation accuracy sat near 100% for every start (RaspBugs compiled median 99.94%)
+    while test pass@1 is 42-67%, so it hid the differences;
+  - `noise_sweep`: y axis from 0 like every other pass@1 axis (was 30, which enlarged the
+    RaspBugs peak); compiled reference labelled like elsewhere;
+  - `tuning_sensitivity`: the chosen GP tournament size in GP's colour;
+  - `scripts/reproduce_paper.py --version v2` runs the tuned evaluation and the sweep (it ran
+    the stale pre-tuning analyses).
+
+  For the text: on RaspBugs pooled and per-program views disagree because of most_freq (273 of
+  805 mutants): Xavier - GP is -9.3 pooled but Xavier is ahead on 3 of 4 programs; the mixed
+  starts appear only in the headline views (by order, paired, time, size, cost use compiled,
+  rescaled, Xavier, GP).
+- **Review coverage (round 2 vs the TMLR decision letter):**
+  - answered: TracrBench (and InterpBench); reframing around random init (headline sweep);
+    more mutants, by mutation order, against GP;
+  - not answered, data exist: BFS in the tuned evaluation (RaspBugs BFS covers all 805
+    evaluation mutants, budget 5,000, pass@1 70.1%; TracrBench 703 of 1,014; none for
+    InterpBench); GP pass@1 against programs generated (Zf9r's budget question; tuned GP
+    rises 69.3 -> 76.3 on RaspBugs between 4,000 and 5,000 programs);
+  - not answered, needs an experiment: random init across specification sizes (v1 spec size
+    is compiled-only, pre-tuning); a start from an unrelated compiled program (the init
+    pilot's `from:<job_id>` arm used same-program shape twins, pre-tuning, F50 caveat);
+    decompiling repaired networks (no work yet);
+  - text only: the method's name (`config.METHOD_LABEL` is still "GBPR") and related work.
 ### F33 — Oracle accuracy round-tripped through pandas — `obsolete` (F35)
 - 80 `oracle_accuracy_50` values in the v1 manifest (`raspbugs_v1.jsonl.gz`) carried float
   noise (0.9400000000000001) from the v1 pandas JSON round trip. All 80 were Dyck mutants, so
   none is in the current benchmark.
+
+### F66 — TracrBench rule 3 misses programs whose output depends only on length — `open` (Jan 2, 2027)
+- **Evidence (QA audit round 2):** rule 3 of `config.TracrBenchRules` excludes programs that a
+  constant output sequence or the identity solves. `index_parity` (`[i % 2 for i in
+  range(len(sequence))]`) passes it (`const_baseline` 0.0, because lengths vary), yet its output
+  depends only on the length: a predictor that ignores the values is exact. It is included,
+  with 18 evaluation mutants, at 100% for every method at both thresholds.
+- **Impact:** small: 18 of 1,014 TracrBench evaluation mutants, the same for every method, so no
+  comparison changes; it slightly raises every method's pooled pass@1. Other included programs
+  were not checked systematically for length-only outputs.
+- **Not changed:** the rules stay as fixed before results (CLAUDE.md). The paper can note it;
+  a sensitivity without index_parity is cheap if wanted.
 
 ### F34 — Golden training numerics are only bit-exact on the recording machine — `fixed` (test)
 - **Evidence:** CI (GitHub runner, 4 vCPUs) failed `test_golden_training` for most_freq, sort
